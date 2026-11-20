@@ -1,0 +1,85 @@
+name: Read-only GitHub Projects snapshot
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 */6 * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: project-board-snapshot
+  cancel-in-progress: false
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out private repository
+        uses: actions/checkout@v4
+
+      - name: Export personal Project #1
+        env:
+          GH_TOKEN: ${{ secrets.PROJECTS_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::error::Missing repository secret PROJECTS_READ_TOKEN"
+            exit 1
+          fi
+
+          gh project item-list 1 --owner Klaes25 --limit 1000 --format json > /tmp/project-board.json
+
+          python3 - <<'PY'
+          import json
+          from collections import defaultdict
+          from pathlib import Path
+
+          with open("/tmp/project-board.json", encoding="utf-8") as file:
+              data = json.load(file)
+
+          items = data.get("items", [])
+          groups = defaultdict(list)
+          for item in items:
+              status = item.get("status") or "Uden status"
+              title = item.get("title") or (item.get("content") or {}).get("title") or "Uden titel"
+              url = (item.get("content") or {}).get("url") or ""
+              safe_title = " ".join(str(title).split()).replace("[", "\\[").replace("]", "\\]")
+              if isinstance(url, str) and url.startswith("https://github.com/"):
+                  entry = f"- [{safe_title}]({url})"
+              else:
+                  entry = f"- {safe_title}"
+              groups[str(status)].append(entry)
+
+          preferred = ["Backlog", "Ready", "In Progress", "In Review", "Done"]
+          order = [x for x in preferred if x in groups] + sorted(x for x in groups if x not in preferred)
+          lines = [
+              "# Smart Udlejningsskab – GitHub Projects",
+              "",
+              "Automatisk, skrivebeskyttet snapshot af [Project #1](https://github.com/users/Klaes25/projects/1).",
+              "Status opdateres ved manuel kørsel og cirka hver 6. time.",
+              "",
+              f"**Kort i alt:** {len(items)}",
+              "",
+          ]
+          for status in order:
+              lines += [f"## {status} ({len(groups[status])})", ""]
+              lines += sorted(groups[status], key=str.casefold)
+              lines.append("")
+
+          output = Path("docs/project-board.md")
+          output.parent.mkdir(parents=True, exist_ok=True)
+          output.write_text("\n".join(lines), encoding="utf-8")
+          PY
+
+      - name: Commit snapshot only if changed
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/project-board.md
+          if ! git diff --cached --quiet; then
+            git commit -m "docs: refresh read-only project board snapshot"
+            git push
+          fi
