@@ -19,6 +19,29 @@ jobs:
       - name: Check out private repository
         uses: actions/checkout@v4
 
+      - name: Verify read-only GitHub Projects authentication
+        env:
+          GH_TOKEN: ${{ secrets.PROJECTS_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::error::PROJECTS_READ_TOKEN is missing or empty in Actions repository secrets."
+            exit 1
+          fi
+          user="$(gh api user --jq .login)" || {
+            echo "::error::GitHub rejected PROJECTS_READ_TOKEN. Replace the secret with the actual token value (not its name)."
+            exit 1
+          }
+          if [ "$user" != "Klaes25" ]; then
+            echo "::error::Token belongs to $user; this personal Project belongs to Klaes25."
+            exit 1
+          fi
+          gh api graphql -f query='query { viewer { login projectsV2(first: 1) { totalCount } } }' --jq '.data.viewer.login' >/dev/null || {
+            echo "::error::GraphQL access to personal GitHub Projects failed. Check token type and Projects scopes."
+            exit 1
+          }
+          echo "Authentication and personal Projects read access verified for $user."
+
       - name: Export personal Project #1
         env:
           GH_TOKEN: ${{ secrets.PROJECTS_READ_TOKEN }}
