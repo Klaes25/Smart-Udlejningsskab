@@ -29,7 +29,7 @@ jobs:
             exit 1
           fi
 
-          gh project item-list 1 --owner Klaes25 --limit 1000 --format json > /tmp/project-board.json
+          gh project item-list 1 --owner "@me" --limit 1000 --format json > /tmp/project-board.json
 
           python3 - <<'PY'
           import json
