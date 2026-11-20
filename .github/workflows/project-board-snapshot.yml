@@ -104,5 +104,15 @@ jobs:
           git add docs/project-board.md
           if ! git diff --cached --quiet; then
             git commit -m "docs: refresh read-only project board snapshot"
-            git push
+            # The default branch can advance while the workflow is running.
+            # Rebase our single snapshot commit and retry, never force-push.
+            for attempt in 1 2 3; do
+              git pull --rebase origin main
+              if git push origin HEAD:main; then
+                exit 0
+              fi
+              echo "Push raced with a new commit; retrying ($attempt/3)."
+            done
+            echo "::error::Could not publish snapshot after three attempts."
+            exit 1
           fi
