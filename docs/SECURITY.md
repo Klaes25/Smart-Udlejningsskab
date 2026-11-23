@@ -1,0 +1,54 @@
+# Sikkerhedsgrundlag
+
+**22. november 2026**
+
+Iteration 2 erstatter den åbne demo med et lukket administrationsområde. Se [projektstatus](PROJECT_CONTEXT.md) for aktuelle testresultater og [auditen](SECURITY_AUDIT_2026-11-19.md) for den historiske baseline.
+
+## Implementerede kontroller
+
+Better Auth håndterer adgangskodehash og databasebaserede sessionscookies. Sessionen udløber efter otte timer. Cookies er HttpOnly og SameSite=Lax. Secure bruges med HTTPS, og HTTP tillades kun med en konfigureret loopback-origin. Der er en origin-kontrol på login, logout samt bruger- og udstyrsmutationer. Auth-ruten accepterer kun login og logout. Login deler en proceslokal rate-limit pr. sti. Auth læser ingen videresendte klient-IP-headere. Før ekstern drift skal rate limiting, HTTPS-proxyens tillidsgrænser, MFA og kontogendannelse vurderes.
+
+Hver administrativ side og Server Action verificerer sessionsidentitet og administratorrolle. Brugerområdets udlån filtreres på sessionens bruger-ID. Private svar køres dynamisk og bruger privat cachepolitik. Udstyrsmutation og auditpost committes samlet. Auditloggen indeholder aktør-ID, hændelsestype, mål-ID og tidspunkt. Den omfatter udstyrsændringer og oprettelse, redigering, aktivering og deaktivering af brugere. Brugerhændelser gemmer aktør-ID, mål-ID og handling uden adgangskode, token eller profilfelter. Login- og hardwareaudit afventer særskilt design.
+
+Brugeradministration kontrollerer origin, aktuel administratorsession og administratorens aktive status inden skrivning. Zod afgrænser brugerinput, og PostgreSQL håndhæver unik normaliseret e-mail og begrænser runtime til de nødvendige felter. Better Auth hasher den adgangskode, som en administrator udleverer fortroligt til låneren. Deaktivering afslutter eksisterende sessioner og blokerer nye. Statusændring, audit og sessionssletning committes samlet. Kontrol af sidste aktive administrator er serialiseret med andre kontomutationer. Offentlig selvregistrering er fortsat lukket.
+
+Adgangskoder til administratorer og lånere kan være 3–128 tegn. Korte koder er lettere at gætte. Loopback-binding og begrænsning af loginforsøg reducerer eksponeringen.
+
+Databaseporten publiceres ikke. Webprocessen bruger en afgrænset rolle. Ejercredentials findes i database- og driftscontainerens miljø, mens sessionssecreten findes i webcontainerens. Første administrator oprettes ved en manuel driftskommando med adgangskoden via standard input. Se [databasevejledningen](DATABASE.md) for grants og drift.
+
+## Mål og design
+
+Beskyt skolens udstyr, personer, bruger- og udlånsdata, enhedsidentiteter og hændelsesloggens integritet. Begræns rettigheder, valider data ved alle tillidsgrænser og brug flere uafhængige kontrolpunkter. Afvis sikkerhedskritiske handlinger ved ukendt identitet, manglende rettigheder eller usikker systemtilstand.
+
+## Identitet, data og audit
+
+Vælg en etableret identitetsudbyder. Afklar MFA for administratorer. Serveren skal kontrollere rolle, ejerskab og konkret handling. Afled brugeridentitet fra en verificeret session. Ved cookie-sessioner skal sikre attributter, sessionsudløb og CSRF-beskyttelse gennemgås. Validér typer, længder og tilladte værdier og brug parametriserede databasekald. Send kun nødvendige felter. Brug passende sikkerhedsheaders og undgå delte caches og offentlige statiske builds for personlige eller administrative svar.
+
+Fastlæg formål, adgang, opbevaring og sletning for persondata og backups med skolen. Kamera kræver særskilt stillingtagen til formål og dataminimering. Registrér sikkerhedshændelser med tid, aktør eller enhed, mål, resultat og korrelations-ID. Begræns logadgang og beskyt integritet. Credentials, komplette tokens og unødvendige persondata hører ikke hjemme i loggen.
+
+## Netværk, secrets og enheder
+
+Brug HTTPS eksternt og godkendt, krypteret kommunikation mellem Azure og Pi med verificerbare tjenesteidentiteter. Hold skoleklienter, administration og skabets enheder i adskilte tillidszoner. Planlæg en afgrænset Azure–Pi-forbindelse med mindst mulig indgående eksponering. Begræns MQTT til enhedsnettet, med individuelle klientidentiteter og topic-ACL'er.
+
+Tilfør secrets ved kørsel gennem en godkendt secret-tjeneste eller beskyttet konfiguration. Hold dem ude af Git, browserpakker og containerlag. Planlæg rotation, tilbagekaldelse og adgang pr. miljø og pr. enhed. Patch Pi, begræns SSH og tjenestebrugere, og planlæg afprøvet backup og gendannelse. Vurder verificerede firmwareopdateringer, sikker opstart og beskyttelse af ESP32-nøglemateriale i hardwarevalget.
+
+## Elektronisk lås
+
+Kun en autoriseret backend må anmode om oplåsning. Design kontrol af autoritet, kommandofriskhed, duplikater, mål og gyldighed ved modtageren, inklusive efter genstart. Afvis retained beskeder til oplåsning. Registrér alle forsøg og skeln mellem kommandosvar og fysisk bekræftelse. Dokumentér tilstand ved fejl, opstart, strømsvigt og forbindelsestab. Godkend nødadgang og personsikkerhed med hardwaregruppen, før fysisk styring afprøves.
+
+## Byggekæde og sikkerhedstest
+
+Brug låsefil, `npm ci`, vedligeholdte baseimages og målrettede opdateringer. Gennemgå både direkte og transitive advisories samt OS-pakker og runtime før drift. Kør produktionscontainer som non-root med afgrænsede capabilities, porte og skriverettigheder. Monter aldrig Docker-socketen i appen. Genbyg og scan images ved sikkerhedsopdateringer.
+
+Kør kodegennemgang, npm audit, typecheck, lint, enheds- og relevante integrationstests. Verificér HTTP-headers og bindings i et kontrolleret miljø. Ved fremtidige funktioner skal positive og negative tests dække roller, ejerskab, ugyldigt input, CSRF hvor relevant, private caches, enhedsidentitet og fejltilstande ved replay, genstart og netværkstab. Dokumentér testgrænser. Brug [OWASP ASVS](https://asvs.owasp.org/) og [OWASP Top 10](https://owasp.org/www-project-top-ten/) som referencer.
+
+## Håndtering af sårbarheder
+
+1. Rapportér fund fortroligt til projektgruppen. Del reproduktionsbeskrivelse og påvirkede versioner uden følsomme værdier.
+2. Vurdér omfang, berørte miljøer og risiko. Begræns adgang eller stop den berørte funktion ved behov. Ved lækkede credentials skal ejeren tilbagekalde eller rotere dem og gennemgå mulig brug.
+3. Ret med en målrettet ændring og verificér den med regressionskontrol. Genbyg berørte images.
+4. Dokumentér konsekvens, status, restrisiko og ansvar for opfølgning. Koordinér eventuel ekstern kommunikation med skolen.
+
+## Verifikation af webgrænsen
+
+Webappen knytter scripts til en nonce pr. request. Driften skal bevare den konfigurerede Host og den private cachepolitik. TLS-terminering og en limiter på tværs af instanser afventer en godkendt ingress. Den aktuelle rapport beskriver regressionstests, eksponeringskontrol og nødvendige godkendelser. [Sikkerhedsaudit 22. november](SECURITY_AUDIT_2026-11-22.md)

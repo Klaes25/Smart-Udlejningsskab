@@ -1,0 +1,39 @@
+# Indledende trusselsmodel
+
+**22. november 2026**
+
+Modellen bruger STRIDE til at vurdere spoofing (S), manipulation (T), benægtelse (R), informationslæk (I), tilgængelighedstab (D) og privilegieeskalering (E). Sandsynlighed og konsekvens er kvalitative (lav, middel, høj), vurderet før de angivne kontroller. Fremtidige rækker forudsætter, at den pågældende komponent sættes i drift, og beskriver designrisici. [Microsofts STRIDE-reference](https://learn.microsoft.com/en-us/azure/security/develop/threat-modeling-tool-threats)
+
+## Komponenter, aktiver og tillidsgrænser
+
+| Grænse | Komponenter og data | Fase |
+| --- | --- | --- |
+| G1 | Browser ↔ Next.js og container på Linux. HTML, session, katalog og private udlåns- og hændelsesdata. | Nu |
+| G2 | GitHub/npm/imageregistry ↔ arbejdsmappe, build og runtime. Kildekode, afhængigheder og fremtidige credentials. | Nu |
+| G3 | Browser ↔ Better Auth/Next.js ↔ PostgreSQL. Session, rolle, udstyr, ejerskab, persondata og audit. Azure-transport er planlagt. | Nu og fremtid |
+| G4 | Azure ↔ Raspberry Pi og lokal SQLite. Tjenesteidentitet, kommandoer, kø og telemetri. | Fremtid |
+| G5 | Pi/Mosquitto ↔ ESP32. Enhedsidentiteter, MQTT-ACL, kommando og status. | Fremtid |
+| G6 | ESP32 ↔ fysisk skab, lås og sensorer. Fysisk adgang, udstyr og personsikkerhed. | Fremtid |
+
+## Scenarier og modforanstaltninger
+
+| Fase og grænse | STRIDE og scenarie | Sandsynlighed | Konsekvens | Modforanstaltning |
+| --- | --- | --- | --- | --- |
+| Nu · G1/G3 | I/E. Direkte adgang til administrationen uden en gyldig administratorsession. | Høj ved netadgang | Høj | Kontrollér rollen på hver administrationsside og mutation. Behold loopback som standard. |
+| Nu · G1 | D. Høj trafik gør webappen utilgængelig. | Lav ved loopback | Lav | Begræns adgang og vurder rate- og ressourcegrænser ved delt drift. |
+| Nu · G2 | T/I. Kompromitteret afhængighed eller lokal konfiguration kommer med i buildet. | Middel | Høj | Låsefil, gennemgang af advisories, afgrænset buildkontekst og adskilt secret management. |
+| Nu · G1/G3 | S/E. En kort adgangskode gættes og giver adgang med kontoens rolle. | Høj ved korte koder | Høj for administratorer | Brug lange, unikke adgangskoder. Loopback-binding begrænser adgangen, og login er begrænset til fem forsøg pr. minut pr. proces. |
+| Nu og fremtid · G3 | S/E. Kompromitteret konto eller stjålet session misbruger rettigheder. | Middel | Høj | Etableret identitet, MFA for administratorer, tilbagekaldelse og serverkontrol pr. handling. |
+| Nu og fremtid · G3 | T/E/I. Manipuleret API-request tilgår en anden brugers udlån eller fremtvinger handling. | Høj | Høj | Skemavalidering, ejerskabskontrol, deny-by-default og negative tests. |
+| Nu og fremtid · G3 | I/E. Eksponeret administration eller delt cache lækker private oplysninger. | Middel | Høj | Autorisation pr. request, isoleret cache og kontrolleret adgang. |
+| Nu · G1/G3 | E/T. Manipuleret brugerformular eller samtidigt statusskift giver uautoriseret adgang eller fjerner den sidste aktive administrator. | Middel | Høj | Session, rolle og origin kontrolleres server-side. Kolonnegrants forhindrer rolleskrivning. Sidste aktive administrator kontrolleres under transaktionslås. |
+| Nu · G1/G3 | E. En gammel session eller et samtidigt login giver adgang efter deaktivering. | Middel | Høj | Status og sessionssletning committes sammen. Auth afviser inaktive konti, og indsættelse af session låser og kontrollerer brugerrækken. |
+| Fremtid · G2/G4/G5 | I/S. Stjålne credentials fører til efterligning af tjeneste eller enhed. | Middel | Høj | Unikke identiteter, sikker opbevaring, afgrænsede rettigheder og rotation. |
+| Fremtid · G4 | T/D. Usikker Azure–Pi-forbindelse tillader manipulation eller bliver utilgængelig. | Middel | Høj | Krypteret, autentificeret kanal, afgrænsede net og sikker timeout. |
+| Fremtid · G5 | S/E. Spoofet MQTT-klient anmoder om oplåsning. | Middel | Høj | Transportbeskyttelse, autentificering, topic-ACL og selvstændig kontrol af kommandoautoritet. |
+| Fremtid · G4/G5 | T/E. Gammel, gentagen eller retained kommando udløser oplåsning. | Middel | Høj | Integritets- og friskhedskontrol, afvis retention og dubletter, også ved genstart. |
+| Fremtid · G4–G6 | T/E. Kompromitteret Pi eller ESP32 omgår kommandovejen eller ændrer telemetri. | Middel | Høj | Segmentering, afgrænsede enhedsrettigheder, sikrede opdateringer og fysisk beskyttelse. |
+| Nu og fremtid · G3–G6 | R. Oplåsningsforsøg kan ikke henføres til aktør eller enhed. | Middel | Høj | Beskyttet auditlog med korrelations-ID og fysisk bekræftelse. |
+| Fremtid · G4–G6 | D/T. Strøm- eller netværksnedbrud, gamle køelementer eller fejltilstand medfører uønsket oplåsning eller manglende nødadgang. | Middel | Høj | Ingen automatisk oplåsning ved kommunikationsfejl. Afprøv sikker tilstand og fysisk nødadgang. |
+
+Inden hardware tilsluttes, skal gruppen fastlægge ansvar og test for hver kritisk grænse og gennemgå modellen ved ændringer i adgang, transport og låsestyring.
