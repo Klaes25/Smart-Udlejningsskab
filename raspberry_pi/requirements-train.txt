@@ -1,0 +1,4 @@
+# Træningsmiljø: PC/laptop (ikke Raspberry Pi 3)
+tensorflow>=2.16,<2.22
+Pillow>=10,<13
+pytest>=8,<10

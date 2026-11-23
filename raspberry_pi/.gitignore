@@ -1,0 +1,19 @@
+__pycache__/
+.pytest_cache/
+.venv/
+*.py[cod]
+data/*.db
+data/*.sqlite
+dataset/train/*/
+dataset/val/*/
+dataset/test/*/
+models/*.tflite
+models/*.keras
+models/*.json
+models/*.csv
+models/labels.txt
+.env
+
+# Lokale billeder og træningsmiljø
+.venv-train/
+billeder/

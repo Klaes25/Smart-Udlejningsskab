@@ -1,0 +1,4 @@
+# Pi-lille miljø: installér kompatibel interpreter separat, se README.
+# NumPy, Picamera2 og OpenCV anbefales installeret via apt på Pi OS.
+Pillow>=9
+paho-mqtt>=2.1,<3
