@@ -1,0 +1,3 @@
+sd_adapter
+tom
+usb_stik
