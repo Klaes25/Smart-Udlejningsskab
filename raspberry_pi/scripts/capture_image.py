@@ -4,22 +4,7 @@ from pathlib import Path
 import argparse
 import time
 
-
-def stil_fokus(picam2, lens_position):
-    """Camera Module 3 har autofokus, men Picamera2 fokuserer ikke af sig selv.
-
-    Kameraer uden autofokus (fx Camera Module 2) springes over.
-    """
-    if "AfMode" not in picam2.camera_controls:
-        return
-    from libcamera import controls
-    if lens_position is not None:
-        # Fast fokus: ens skarphed på alle billeder – bedst til træningsdata.
-        picam2.set_controls({"AfMode": controls.AfModeEnum.Manual,
-                             "LensPosition": lens_position})
-        time.sleep(0.5)  # giv linsen tid til at flytte sig
-    elif not picam2.autofocus_cycle():
-        print("Advarsel: autofokus lykkedes ikke – billedet kan være sløret")
+from udlaan_ml.kamera import BILLEDSTOERRELSE, stil_fokus
 
 
 def main():
@@ -41,7 +26,7 @@ def main():
             raise SystemExit("Picamera2 mangler. Installer via apt på Raspberry Pi OS") from exc
         picam2 = Picamera2()
         try:
-            config = picam2.create_still_configuration(main={"size": (640, 480)})
+            config = picam2.create_still_configuration(main={"size": BILLEDSTOERRELSE})
             picam2.configure(config)
             picam2.start()
             time.sleep(1.5)  # lad eksponering og hvidbalance falde på plads
