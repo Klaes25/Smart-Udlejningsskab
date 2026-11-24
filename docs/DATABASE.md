@@ -1,0 +1,56 @@
+# PostgreSQL og datamodel
+
+## Tabeller
+
+| Tabel | Indhold og integritet |
+| --- | --- |
+| `users` | UUID, navn, normaliseret unik e-mail, rolle, aktivstatus, oprettelsesdato og Better Auths kontofelter. |
+| `equipment` | UUID, navn, beskrivelse, kategori, valgfrit unikt serienummer, registreret status og tidsstempler. Navn, kategori og udfyldt serienummer kan ikke være blanke. |
+| `loans` | UUID og to foreign keys til bruger og udstyr. Et partielt unikt indeks tillader højst ét aktivt udlån pr. genstand. Check constraints binder status til faktisk aflevering og sikrer kronologien. |
+| `events` | UUID, type, beskrivelse, tidspunkt, mål-ID og valgfri brugerrelation. Mål-ID kan referere til forskellige objekttyper. Runtime-rollen kan tilføje og læse hændelser. |
+| `cabinets` | UUID, navn, beskrivelse, registreret status og seneste observation. Låsetilstand og forbindelsesstatus vises som ukendt og ikke integreret. |
+| `auth_accounts`, `auth_sessions`, `auth_verifications` | Better Auths credentials, sessioner og verifikationstabellen til auth-skemaet. Konto og session refererer til brugeren. |
+
+Udstyrets viste udlånsstatus udledes af et aktivt udlån. Beholdning og tilgængelighed medregner ikke arkiverede genstande. Arkivering er en statusændring, så referencer og historik bevares. Udstyr med aktive udlån låses for redigering og arkivering. Udstyrsmutationer låser rækken ved opdatering og gemmer hændelse og ændring i én transaktion. Fremtidig oprettelse af lån skal låse samme udstyrsrække og kontrollere registreret status i samme transaktion.
+
+Skabets registrerede driftsstatus og feltet `last_observed_at` kommer fra den centrale database. En fremtidig sensorintegration skal aftale, hvordan en enhed knyttes til `cabinets.id`, hvordan hændelser identificeres, og hvilke observationer Pi opbevarer lokalt. Adgang til PostgreSQL ligger hos den centrale backend. [Integration med Pi og ESP32](PROJECT_CONTEXT.md#første-fælles-prøve)
+
+## Roller og migrationer
+
+PostgreSQL 17-tjenesten har ingen publiceret port i standard-Compose. Det persistente volumen initialiserer `skab_owner` og den afgrænsede rolle `skab_app`. Kun den eksplicitte `ops`-kommando bruger ejeren. Webprocessen har læserettigheder, indsættelsesrettigheder på udstyr og hændelser, opdateringsrettigheder til udvalgte udstyrsfelter samt rettigheder til sessionsoprettelse og -sletning. Migration `0002_user_administration` giver desuden runtime-rollen kolonneafgrænset oprettelse af brugere og credential-rækker samt opdatering af navn, e-mail, verifikationsflag, aktivstatus og ændringstidspunkt. Database-defaulten giver nye brugere rollen `borrower`, og en rækkeadgangspolitik på `auth_accounts` afgrænser indsættelser til låneres egne e-mail/adgangskode-credentials. Rollen kan ikke skrive rollefeltet, ændre eksisterende passwordhashes, migrere eller slette auditdata.
+
+Opdatér skemaet og kør `npm run db:generate -- --name kort_navn` fra `apps/web`. Gennemgå SQL og snapshots. Kør `docker compose run --rm ops migrate` på et migreringsimage bygget fra samme revision. Kør én migrering ad gangen. Drizzle gemmer migrationsjournalen i databasen. Startsekvens og første administrator står i [README](../README.md). `npm run db:migrate` kan bruges lokalt med ejerforbindelsen angivet som `DATABASE_URL`. Nye databaser har tomme tabeller efter migration.
+
+Skift af adgangskoder til eksisterende databasevolumener kræver en særskilt PostgreSQL-rotation. Ændring af `.env` ændrer kun, hvordan containerne konfigureres ved opstart og initialisering. Brug URL-sikre, tilfældige hex-værdier som angivet i `.env.example`.
+
+## Kontoændringer og RFID/NFC
+
+`0002_user_administration` er fremadrettet. Eksisterende konti arver `active = true`, mens UUID'er, credentials, sessioner og fremmednøgler bevares. Nye audittyper dækker oprettelse, redigering, aktivering og deaktivering. Kontomutationer og audit gemmes samlet. Deaktivering sletter også sessioner i transaktionen. Et triggercheck på sessionsindsættelse tager en delt lås på brugerrækken for at koordinere med en samtidig statusændring. Administrator-bootstrap og brugeradministration bruger samme transaktionslås omkring kontoskift og kontrol af sidste aktive administrator.
+
+En fremtidig briktilknytning kan ligge i en separat tabel med fremmednøgle til `users.id` og databasehåndhævet entydighed for aktive tilknytninger. En senere autorisationskontrol skal kontrollere både tilknytning, kontoens aktivstatus og den konkrete adgangspolitik. Navn og e-mail kan ændres uden at ændre brugerens UUID eller påvirke en tilknytning.
+
+Før en opgraderet app startes i et eksisterende miljø, skal en ejer autorisere opgraderingen, sikre en backup og køre migrationen med den separate `ops`-forbindelse fra samme version som webappen. Undgå gammel webkode under skiftet, så aktive sessioner og kontostatus håndhæves af samme version.
+
+## Backup og gendannelse
+
+Behandl dumps som hemmelige data, fordi de indeholder persondata, passwordhashes og sessioner. Opbevar dem beskyttet og adskilt fra Git.
+
+```bash
+umask 077
+docker compose exec -T db pg_dump --username=skab_owner --dbname=skab --format=custom > skab.backup
+test -s skab.backup
+```
+
+Gendan først til et særskilt Compose-projektnavn og et nyt volumen. Eksemplet kræver en separat, beskyttet `.env.restore` med nye, tilfældige værdier. Kontrollér altid, at det valgte projektnavn og volumen er nye. Stop webadgang til gendannelsestesten.
+
+```bash
+docker compose --env-file .env.restore -p skab-restore up -d --wait db
+docker compose --env-file .env.restore -p skab-restore exec -T db pg_restore \
+  --username=skab_owner --dbname=skab --no-owner --exit-on-error --single-transaction < skab.backup
+```
+
+Bevar rettigheder i både dump og gendannelse. Den friske Compose-instans opretter rollen `skab_app` før gendannelsen, og arkivet indeholder også kolonnerettighederne fra migration 0002. Kontrollér migreringsniveau, tabelrækker og rollegrants i gendannelsen. Gennemgå sessionstilbagekaldelse og et eventuelt skift til det gendannede miljø særskilt. Kør en gendannelsesprøve, før processen bruges på vigtige data.
+
+## Isolerede databasetests
+
+Kør en særskilt Compose-instans eller PostgreSQL 17-testserver med migrationshistorik og tomme domænetabeller. Ved lokal Vitest kan en midlertidig Compose-overstyring publicere databaseporten på IPv4-loopback i den isolerede instans. Eksportér `TEST_OWNER_URL` og `TEST_APP_URL` til den instans og kør `npm test` fra `apps/web`. Testen afviser en database med eksisterende bruger-, beholdnings- eller hændelsesdata og skriver egne testposter. Brug altid et særskilt testvolumen.

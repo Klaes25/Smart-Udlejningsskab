@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Usage from apps/web: bash scripts/security-check.sh /path/to/isolated-production-build
+set -euo pipefail
+web=$(pwd -P)
+build=$(realpath "${1:?Supply the isolated Next.js build directory}")
+test -z "${DOCKER_HOST:-}"
+test "$(docker context inspect "$(docker context show)" --format '{{.Endpoints.docker.Host}}')" = unix:///var/run/docker.sock
+node_image=smart-udlejningsskab-web:iteration2-check
+pg_image=postgres:17-bookworm
+sandbox=$(mktemp -d /dev/shm/skab-tests.XXXXXXXX)
+trap 'rm -r -- "$sandbox"' EXIT
+cp -r app components db drizzle lib scripts tests proxy.ts next.config.ts package*.json tsconfig.json "$sandbox/"
+mkdir "$sandbox/node_modules"
+for package in "$web"/node_modules/* "$web/node_modules/.bin"; do
+  ln -s "/deps/node_modules/${package##*/}" "$sandbox/node_modules/${package##*/}"
+done
+owner_pw=$(openssl rand -hex 32)
+app_pw=$(openssl rand -hex 32)
+export TEST_ADMIN_PASSWORD=$(openssl rand -hex 24)
+export TEST_BORROWER_PASSWORD=$(openssl rand -hex 24)
+export BETTER_AUTH_SECRET=$(openssl rand -hex 32)
+pg=$(docker run --pull=never -d --network none --tmpfs /var/lib/postgresql/data \
+  -e POSTGRES_DB=skab -e POSTGRES_USER=skab_owner -e POSTGRES_PASSWORD="$owner_pw" -e SKAB_DB_PASSWORD="$app_pw" \
+  -v "$web/../../infra/postgres/10-runtime-role.sh:/docker-entrypoint-initdb.d/10-runtime-role.sh:ro" "$pg_image")
+trap 'docker rm -f "$pg" >/dev/null; rm -r -- "$sandbox"' EXIT
+test "$(docker inspect --format '{{.HostConfig.NetworkMode}} {{len .HostConfig.PortBindings}}' "$pg")" = "none 0"
+for i in {1..60}; do
+  if docker exec "$pg" pg_isready -qh 127.0.0.1; then break; fi
+  sleep 1
+done
+psql_test() { docker exec -i "$pg" psql -Xq -v ON_ERROR_STOP=1 -U skab_owner -d "$1"; }
+test "$(printf 'select count(*) from pg_tables where schemaname = '\''public'\'';' | docker exec -i "$pg" psql -XAtq -U skab_owner -d skab)" = 0
+export TEST_OWNER_URL="postgres://skab_owner:$owner_pw@127.0.0.1/skab"
+export TEST_APP_URL="postgres://skab_app:$app_pw@127.0.0.1/skab"
+runner=(docker run --rm --pull=never --network "container:$pg" --cap-drop ALL --security-opt no-new-privileges
+  -u "$(id -u):$(id -g)" -w /work -v "$sandbox:/work" -v "$web/node_modules:/deps/node_modules:ro")
+"${runner[@]}" -e DATABASE_URL="$TEST_OWNER_URL" "$node_image" node scripts/ops.ts migrate
+"${runner[@]}" "$node_image" node node_modules/vitest/vitest.mjs run
+"${runner[@]}" -e TEST_OWNER_URL -e TEST_APP_URL -e TEST_ADMIN_PASSWORD "$node_image" node node_modules/vitest/vitest.mjs run
+
+# An independent legacy schema with a real test credential and loan.
+docker exec "$pg" createdb -U skab_owner skab_upgrade
+psql_test skab_upgrade < drizzle/0000_initial.sql
+psql_test skab_upgrade < drizzle/0001_runtime_grants.sql
+psql_test skab_upgrade <<'SQL'
+insert into users (id,name,email,role) values ('00000000-0000-4000-8000-000000000001','<audit-text>','legacy@example.test','admin');
+insert into users (id,name,email) values ('00000000-0000-4000-8000-000000000002','Testlåner','reader@example.test');
+with gear as (insert into equipment(name,category) values ('Fixture','Test') returning id)
+insert into loans(user_id,equipment_id,due_at) select '00000000-0000-4000-8000-000000000001',id,now()+interval '1 day' from gear;
+SQL
+"${runner[@]}" -i -e DATABASE_URL="${TEST_OWNER_URL%/*}/skab_upgrade" -e TEST_ADMIN_PASSWORD -e TEST_BORROWER_PASSWORD "$node_image" node --input-type=module <<'JS'
+import postgres from "postgres";
+import { hashPassword } from "better-auth/crypto";
+const db = postgres(process.env.DATABASE_URL);
+const id = "00000000-0000-4000-8000-000000000001";
+try {
+  await db`insert into auth_accounts(user_id, account_id, provider_id, password) values
+    (${id}, ${id}, 'credential', ${await hashPassword(process.env.TEST_ADMIN_PASSWORD)})`;
+  const reader = "00000000-0000-4000-8000-000000000002";
+  await db`insert into auth_accounts(user_id, account_id, provider_id, password) values
+    (${reader}, ${reader}, 'credential', ${await hashPassword(process.env.TEST_BORROWER_PASSWORD)})`;
+} finally { await db.end(); }
+JS
+psql_test skab_upgrade < drizzle/0002_user_administration.sql
+test "$(docker exec "$pg" psql -XAtq -U skab_owner -d skab_upgrade -c 'select count(*) from loans join users on users.id=loans.user_id where users.active')" = 1
+test -f "$build/.next/BUILD_ID"
+"${runner[@]}" -v "$build/.next:/work/.next:ro" -e DATABASE_URL="${TEST_APP_URL%/*}/skab_upgrade" \
+  -e BETTER_AUTH_URL=http://127.0.0.1:3000 -e TEST_ADMIN_PASSWORD -e TEST_BORROWER_PASSWORD -e BETTER_AUTH_SECRET -e NEXT_TELEMETRY_DISABLED=1 \
+  "$node_image" sh -ec 'node node_modules/next/dist/bin/next start -H 127.0.0.1 >/dev/null 2>&1 & server=$!; trap "kill $server" EXIT; node scripts/security-http.mjs'

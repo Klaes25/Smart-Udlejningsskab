@@ -1,0 +1,55 @@
+x-web-isolation: &web-isolation
+  read_only: true
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
+
+services:
+  db:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_DB: skab
+      POSTGRES_USER: skab_owner
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Angiv PostgreSQL-ejerens password i .env}
+      SKAB_DB_PASSWORD: ${SKAB_DB_PASSWORD:?Angiv runtime-rollens password i .env}
+    volumes:
+      - database:/var/lib/postgresql/data
+      - ./infra/postgres/10-runtime-role.sh:/docker-entrypoint-initdb.d/10-runtime-role.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "skab_owner", "-d", "skab"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 180s
+
+  web:
+    <<: *web-isolation
+    image: ${WEB_IMAGE:-smart-udlejningsskab-web:local}
+    build: ./apps/web
+    environment:
+      DATABASE_URL: postgres://skab_app:${SKAB_DB_PASSWORD:?}@db:5432/skab
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Angiv Better Auth-secret i .env}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://127.0.0.1:3000}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3000:3000"
+
+  ops:
+    <<: *web-isolation
+    profiles: [ops]
+    image: ${WEB_IMAGE:-smart-udlejningsskab-web:local}
+    environment:
+      DATABASE_URL: postgres://skab_owner:${POSTGRES_PASSWORD:?}@db:5432/skab
+    depends_on:
+      db:
+        condition: service_healthy
+    entrypoint: ["node", "/app/ops.mjs"]
+    command: ["migrate"]
+
+volumes:
+  database:

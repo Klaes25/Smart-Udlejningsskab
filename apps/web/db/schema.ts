@@ -1,0 +1,113 @@
+import { sql } from "drizzle-orm";
+import { boolean, check, index, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid, varchar } from "drizzle-orm/pg-core";
+
+const instant = (name: string) => timestamp(name, { withTimezone: true });
+export const roles = pgEnum("user_role", ["borrower", "admin"]);
+export const equipmentStatuses = pgEnum("equipment_status", ["available", "maintenance", "archived"]);
+export const loanStatuses = pgEnum("loan_status", ["active", "returned"]);
+export const cabinetStatuses = pgEnum("cabinet_status", ["unknown", "in_service", "out_of_service"]);
+export const eventTypes = pgEnum("event_type", ["equipment_created", "equipment_updated", "equipment_archived", "loan_created", "loan_returned",
+  "user_created", "user_updated", "user_activated", "user_deactivated"]);
+
+export const user = pgTable("users", {
+  id: uuid().primaryKey().defaultRandom(),
+  name: varchar({ length: 120 }).notNull(),
+  email: varchar({ length: 254 }).notNull().unique(),
+  emailVerified: boolean("email_verified").notNull().default(false),
+  image: text(),
+  role: roles().notNull().default("borrower"),
+  active: boolean().notNull().default(true),
+  createdAt: instant("created_at").notNull().defaultNow(),
+  updatedAt: instant("updated_at").notNull().defaultNow(),
+}, (t) => [check("users_email_normalized", sql`${t.email} = lower(btrim(${t.email}))`)]);
+
+export const session = pgTable("auth_sessions", {
+  id: uuid().primaryKey().defaultRandom(),
+  token: text().notNull().unique(),
+  userId: uuid("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  expiresAt: instant("expires_at").notNull(),
+  createdAt: instant("created_at").notNull().defaultNow(),
+  updatedAt: instant("updated_at").notNull().defaultNow(),
+  ipAddress: text("ip_address"),
+  userAgent: text("user_agent"),
+}, (t) => [index("auth_sessions_user_idx").on(t.userId)]);
+
+export const account = pgTable("auth_accounts", {
+  id: uuid().primaryKey().defaultRandom(),
+  userId: uuid("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  accountId: text("account_id").notNull(),
+  providerId: text("provider_id").notNull(),
+  accessToken: text("access_token"),
+  refreshToken: text("refresh_token"),
+  idToken: text("id_token"),
+  accessTokenExpiresAt: instant("access_token_expires_at"),
+  refreshTokenExpiresAt: instant("refresh_token_expires_at"),
+  scope: text(),
+  password: text(),
+  createdAt: instant("created_at").notNull().defaultNow(),
+  updatedAt: instant("updated_at").notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex("auth_accounts_provider_idx").on(t.providerId, t.accountId),
+  index("auth_accounts_user_idx").on(t.userId),
+]);
+
+export const verification = pgTable("auth_verifications", {
+  id: uuid().primaryKey().defaultRandom(),
+  identifier: text().notNull(),
+  value: text().notNull(),
+  expiresAt: instant("expires_at").notNull(),
+  createdAt: instant("created_at").notNull().defaultNow(),
+  updatedAt: instant("updated_at").notNull().defaultNow(),
+}, (t) => [index("auth_verifications_identifier_idx").on(t.identifier)]);
+
+export const equipment = pgTable("equipment", {
+  id: uuid().primaryKey().defaultRandom(),
+  name: varchar({ length: 120 }).notNull(),
+  description: varchar({ length: 2000 }).notNull().default(""),
+  category: varchar({ length: 80 }).notNull(),
+  serialNumber: varchar("serial_number", { length: 120 }).unique(),
+  status: equipmentStatuses().notNull().default("available"),
+  createdAt: instant("created_at").notNull().defaultNow(),
+  updatedAt: instant("updated_at").notNull().defaultNow(),
+}, (t) => [
+  check("equipment_required_text", sql`btrim(${t.name}) <> '' and btrim(${t.category}) <> ''`),
+  check("equipment_serial_nonempty", sql`${t.serialNumber} is null or btrim(${t.serialNumber}) <> ''`),
+  index("equipment_status_name_idx").on(t.status, t.name),
+]);
+
+export const loan = pgTable("loans", {
+  id: uuid().primaryKey().defaultRandom(),
+  equipmentId: uuid("equipment_id").notNull().references(() => equipment.id),
+  userId: uuid("user_id").notNull().references(() => user.id),
+  startsAt: instant("starts_at").notNull().defaultNow(),
+  dueAt: instant("due_at").notNull(),
+  returnedAt: instant("returned_at"),
+  status: loanStatuses().notNull().default("active"),
+}, (t) => [
+  uniqueIndex("loans_one_active_per_equipment").on(t.equipmentId).where(sql`${t.status} = 'active'`),
+  index("loans_equipment_idx").on(t.equipmentId),
+  index("loans_user_idx").on(t.userId),
+  check("loans_chronology", sql`${t.dueAt} > ${t.startsAt} and (${t.returnedAt} is null or ${t.returnedAt} >= ${t.startsAt})`),
+  check("loans_return_state", sql`(${t.status} = 'returned') = (${t.returnedAt} is not null)`),
+]);
+
+export const event = pgTable("events", {
+  id: uuid().primaryKey().defaultRandom(),
+  type: eventTypes().notNull(),
+  description: varchar({ length: 300 }).notNull(),
+  timestamp: instant("timestamp").notNull().defaultNow(),
+  objectId: uuid("object_id").notNull(),
+  userId: uuid("user_id").references(() => user.id, { onDelete: "set null" }),
+}, (t) => [
+  index("events_timestamp_idx").on(t.timestamp),
+  index("events_object_idx").on(t.objectId),
+  index("events_actor_idx").on(t.userId),
+]);
+
+export const cabinet = pgTable("cabinets", {
+  id: uuid().primaryKey().defaultRandom(),
+  name: varchar({ length: 120 }).notNull(),
+  description: varchar({ length: 2000 }).notNull().default(""),
+  status: cabinetStatuses().notNull().default("unknown"),
+  lastObservedAt: instant("last_observed_at"),
+});

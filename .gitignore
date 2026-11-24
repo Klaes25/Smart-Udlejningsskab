@@ -221,3 +221,35 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Next.js and local Node.js development
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+coverage/
+.env.*
+!.env.example
+
+# Web source directory (the Python rules above ignore lib/)
+!/apps/web/lib/
+
+# Local credentials and private key material
+.envrc.*
+.npmrc
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa
+id_ed25519
+
+# Database backups can contain credentials and personal data
+*.backup
+*.dump
+
+# Local client identities and Docker authentication
+.ssh/
+.docker/
+id_ecdsa
+id_dsa
