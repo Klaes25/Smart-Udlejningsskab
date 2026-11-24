@@ -9,12 +9,12 @@ Læs [projektkonteksten](docs/PROJECT_CONTEXT.md) og [beslutningsloggen](docs/DE
 ## Arkitektur og mapper
 
 - `apps/web/` indeholder Next.js App Router, TypeScript og Tailwind CSS. Sider bruger serversidens datagrænse i `lib/data.ts`. PostgreSQL 17, Drizzle og postgres.js håndterer persistens. Versionsstyr migrationer i `apps/web/drizzle/`. Hold visning, domænemodeller og datakilder adskilt.
-- `services/local-api/` er for den planlagte Python/FastAPI-tjeneste på Raspberry Pi. Pi håndterer lokal tilstand i SQLite, Mosquitto, sensorer og eventuelt kamera.
+- `services/local-api/` er for den planlagte Python/FastAPI-tjeneste på Raspberry Pi. Pi skal køre Mosquitto, modtage sensorobservationer via MQTT og håndtere lokal tilstand i SQLite.
 - `firmware/esp32/` er for planlagt firmware til lås, sensorer og MQTT.
-- `infra/` er for fremtidig infrastruktur. Azure er tiltænkt webapp/PWA, dashboard, API, autentificering og central database.
+- `infra/postgres/` initialiserer databaserollen i udviklingsmiljøet. Azure er planlagt til webapp/PWA, dashboard, API, autentificering og central database.
 - `docs/` beskriver projektstatus og beslutninger. Compose i roden driver udviklingsmiljøet på Linux-skoleserveren.
 
-Respektér komponenternes ansvar. Webappen skal kommunikere med Azure API frem for at styre en enhed direkte. Beskriv kontrakter og fejltilstande, før nye integrationer bygges.
+Ved ændringer på tværs af web, Pi og firmware skal afsender og modtager dele et beskedeksempel og de forventede fejltilstande. Brug [gruppens integrationsplan](docs/PROJECT_CONTEXT.md#første-fælles-prøve), [Pi-vejledningen](services/local-api/README.md) og [firmwarevejledningen](firmware/esp32/README.md). Browseren bruger den centrale backend. Hold MQTT og enhedscredentials på enhedsnettet og de ansvarlige servere. Angiv i testresultatet, hvilke led der kørte på hardware, og hvilke der brugte testdata.
 
 ## Kode og kvalitet
 

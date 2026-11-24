@@ -4,6 +4,10 @@ Dansk webapp til udstyr og udlån på Zealand. Projektet er et tværfagligt eksa
 
 Iteration 2 bruger PostgreSQL 17 til beholdning, konti, udlån, skabe og hændelser. Administration kræver login og administratorrolle. Udstyr kan oprettes, redigeres, søges, filtreres og arkiveres. Udlån og skabe er læsevisninger. Administratorer kan oprette, søge, redigere, aktivere og deaktivere brugerkonti. Låsetilstand er ukendt, og hardwarekommunikation afventer en senere iteration.
 
+## Gruppens arbejdsområder
+
+Webappen kører lokalt med PostgreSQL. I den planlagte integration sender ESP32 en sensorobservation via MQTT til Mosquitto på Raspberry Pi. Pi-tjenesten videresender observationen til den centrale API, så dashboardet kan vise den. Gruppens første foreslåede prøve følger én måling hele vejen til skærmen. [Arbejdsdeling og fælles prøve](docs/PROJECT_CONTEXT.md#samarbejde-om-web-raspberry-pi-og-esp32) · [Raspberry Pi og MQTT](services/local-api/README.md) · [ESP32 og sensorer](firmware/esp32/README.md)
+
 ## Start med Docker
 
 Kør fra repositoryets rod på en Linux-vært med Docker Compose. Brug tre forskellige, tilfældige hemmeligheder fra `openssl rand -hex 32` i de tomme felter i den lokale fil.

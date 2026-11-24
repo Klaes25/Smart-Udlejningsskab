@@ -13,6 +13,8 @@
 
 Udstyrets viste udlånsstatus udledes af et aktivt udlån. Beholdning og tilgængelighed medregner ikke arkiverede genstande. Arkivering er en statusændring, så referencer og historik bevares. Udstyr med aktive udlån låses for redigering og arkivering. Udstyrsmutationer låser rækken ved opdatering og gemmer hændelse og ændring i én transaktion. Fremtidig oprettelse af lån skal låse samme udstyrsrække og kontrollere registreret status i samme transaktion.
 
+Skabets registrerede driftsstatus og feltet `last_observed_at` kommer fra den centrale database. En fremtidig sensorintegration skal aftale, hvordan en enhed knyttes til `cabinets.id`, hvordan hændelser identificeres, og hvilke observationer Pi opbevarer lokalt. Adgang til PostgreSQL ligger hos den centrale backend. [Integration med Pi og ESP32](PROJECT_CONTEXT.md#første-fælles-prøve)
+
 ## Roller og migrationer
 
 PostgreSQL 17-tjenesten har ingen publiceret port i standard-Compose. Det persistente volumen initialiserer `skab_owner` og den afgrænsede rolle `skab_app`. Kun den eksplicitte `ops`-kommando bruger ejeren. Webprocessen har læserettigheder, indsættelsesrettigheder på udstyr og hændelser, opdateringsrettigheder til udvalgte udstyrsfelter samt rettigheder til sessionsoprettelse og -sletning. Migration `0002_user_administration` giver desuden runtime-rollen kolonneafgrænset oprettelse af brugere og credential-rækker samt opdatering af navn, e-mail, verifikationsflag, aktivstatus og ændringstidspunkt. Database-defaulten giver nye brugere rollen `borrower`, og en rækkeadgangspolitik på `auth_accounts` afgrænser indsættelser til låneres egne e-mail/adgangskode-credentials. Rollen kan ikke skrive rollefeltet, ændre eksisterende passwordhashes, migrere eller slette auditdata.
@@ -35,7 +37,7 @@ Behandl dumps som hemmelige data, fordi de indeholder persondata, passwordhashes
 
 ```bash
 umask 077
-docker compose exec -T db pg_dump --username=skab_owner --dbname=skab --format=custom --no-owner --no-acl > skab.backup
+docker compose exec -T db pg_dump --username=skab_owner --dbname=skab --format=custom > skab.backup
 test -s skab.backup
 ```
 
@@ -44,12 +46,10 @@ Gendan først til et særskilt Compose-projektnavn og et nyt volumen. Eksemplet 
 ```bash
 docker compose --env-file .env.restore -p skab-restore up -d --wait db
 docker compose --env-file .env.restore -p skab-restore exec -T db pg_restore \
-  --username=skab_owner --dbname=skab --no-owner --no-acl --exit-on-error --single-transaction < skab.backup
-docker compose --env-file .env.restore -p skab-restore exec -T db psql \
-  --username=skab_owner --dbname=skab -v ON_ERROR_STOP=1 < apps/web/drizzle/0001_runtime_grants.sql
+  --username=skab_owner --dbname=skab --no-owner --exit-on-error --single-transaction < skab.backup
 ```
 
-Kontrollér migreringsniveau, tabelrækker og rollegrants i gendannelsen. Gennemgå sessionstilbagekaldelse og et eventuelt skift til det gendannede miljø særskilt. Kør en gendannelsesprøve, før processen bruges på vigtige data.
+Bevar rettigheder i både dump og gendannelse. Den friske Compose-instans opretter rollen `skab_app` før gendannelsen, og arkivet indeholder også kolonnerettighederne fra migration 0002. Kontrollér migreringsniveau, tabelrækker og rollegrants i gendannelsen. Gennemgå sessionstilbagekaldelse og et eventuelt skift til det gendannede miljø særskilt. Kør en gendannelsesprøve, før processen bruges på vigtige data.
 
 ## Isolerede databasetests
 

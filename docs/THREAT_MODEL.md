@@ -1,6 +1,6 @@
 # Indledende trusselsmodel
 
-**22. november 2026**
+**24. november 2026**
 
 Modellen bruger STRIDE til at vurdere spoofing (S), manipulation (T), benægtelse (R), informationslæk (I), tilgængelighedstab (D) og privilegieeskalering (E). Sandsynlighed og konsekvens er kvalitative (lav, middel, høj), vurderet før de angivne kontroller. Fremtidige rækker forudsætter, at den pågældende komponent sættes i drift, og beskriver designrisici. [Microsofts STRIDE-reference](https://learn.microsoft.com/en-us/azure/security/develop/threat-modeling-tool-threats)
 
@@ -32,6 +32,7 @@ Modellen bruger STRIDE til at vurdere spoofing (S), manipulation (T), benægtels
 | Fremtid · G4 | T/D. Usikker Azure–Pi-forbindelse tillader manipulation eller bliver utilgængelig. | Middel | Høj | Krypteret, autentificeret kanal, afgrænsede net og sikker timeout. |
 | Fremtid · G5 | S/E. Spoofet MQTT-klient anmoder om oplåsning. | Middel | Høj | Transportbeskyttelse, autentificering, topic-ACL og selvstændig kontrol af kommandoautoritet. |
 | Fremtid · G4/G5 | T/E. Gammel, gentagen eller retained kommando udløser oplåsning. | Middel | Høj | Integritets- og friskhedskontrol, afvis retention og dubletter, også ved genstart. |
+| Fremtid · G4/G5 | S/T. En observation tilskrives det forkerte skab, eller en forsinket observation vises som aktuel efter genforbindelse. | Middel | Høj hvis status bruges ved fysisk adgang | Kontrollér koblingen mellem klient og skab. Bevar hændelses-ID og måletid, håndtér dubletter og vis forældet status. [Planlagt prøve](PROJECT_CONTEXT.md#første-fælles-prøve) |
 | Fremtid · G4–G6 | T/E. Kompromitteret Pi eller ESP32 omgår kommandovejen eller ændrer telemetri. | Middel | Høj | Segmentering, afgrænsede enhedsrettigheder, sikrede opdateringer og fysisk beskyttelse. |
 | Nu og fremtid · G3–G6 | R. Oplåsningsforsøg kan ikke henføres til aktør eller enhed. | Middel | Høj | Beskyttet auditlog med korrelations-ID og fysisk bekræftelse. |
 | Fremtid · G4–G6 | D/T. Strøm- eller netværksnedbrud, gamle køelementer eller fejltilstand medfører uønsket oplåsning eller manglende nødadgang. | Middel | Høj | Ingen automatisk oplåsning ved kommunikationsfejl. Afprøv sikker tilstand og fysisk nødadgang. |

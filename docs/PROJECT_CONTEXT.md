@@ -1,6 +1,6 @@
 # Projektkontekst
 
-**22. november 2026 · Weekendssprint efter iteration 2**
+**24. november 2026 · Webstatus og plan for samarbejdet om skabet**
 
 ## Formål og eksamenskontekst
 
@@ -22,17 +22,41 @@ Administratoren opretter lånerkonti på `/admin/brugere`, søger på navn og e-
 
 Migration `0002_user_administration` giver eksisterende konti aktivstatus som standard og bevarer deres UUID og relationer. RFID/NFC afventer en senere iteration. En fremtidig briktilknytning kan referere til UUID fra en separat tabel. [Datamodel og migration](DATABASE.md)
 
-## Planlagt arkitektur
+## Samarbejde om web, Raspberry Pi og ESP32
 
-| Komponent | Planlagt ansvar |
-| --- | --- |
-| Microsoft Azure | Webapp/PWA, dashboard, API, identitet og central database |
-| Raspberry Pi | Python/FastAPI, lokal SQLite, Mosquitto MQTT og sensorer |
-| ESP32 | Elektronisk lås, sensorer og MQTT-kommunikation |
-| Linux-skoleserver | Docker-baseret udviklingsmiljø |
-| GitHub | Versionsstyring og samarbejde |
+På Linux-skoleserveren omfatter Compose webappen, PostgreSQL og driftskommandoen `ops`. Dashboardet læser skabsregistreringer fra PostgreSQL og viser låsetilstand som “Ukendt” og forbindelse som “Ikke integreret”. Pi- og firmwaremapperne indeholder hver en README. Gruppens eventuelle forsøg på egne enheder skal verificeres sammen, før de kan beskrives som en integration i dette repository.
 
-En fremtidig anmodning går fra mobilwebapp til Azure API, videre via en sikker forbindelse til Raspberry Pi og via MQTT til ESP32. API'et skal verificere identitet, rettigheder og udlån. En fysisk sensorbekræftelse skal transporteres tilbage som en særskilt hændelse. Azure, Pi, MQTT, firmware og fysisk oplåsning ligger uden for iteration 2.
+| Arbejdsområde | Hvad området leverer ved næste integration | Hvad de andre skal kunne bruge |
+| --- | --- | --- |
+| Web og central API, planlagt i Azure | API'et modtager og validerer observationer fra Pi. Webappen viser skab, observationstid og status. Ved senere udlån kontrollerer backend bruger, rettighed og lån. | Den Pi-ansvarlige får et eksempel på en accepteret observation, et afvist input og det svar, der kvitterer for modtagelse. |
+| Raspberry Pi og MQTT | Mosquitto formidler beskeder på enhedsnettet. Den planlagte FastAPI-tjeneste behandler observationer, bruger lokal SQLite og sender dem videre til central API. | Den firmwareansvarlige får topic, beskedformat og klientrettigheder. Den webansvarlige får en observation med samme identitet og måletid efter videresendelse. |
+| ESP32 og skab | Firmware aflæser de tilsluttede sensorer og publicerer observationer via MQTT. Ved senere låsestyring validerer ESP32 kommandoer og rapporterer udfald. | Den Pi-ansvarlige får et eksempel på en faktisk måling, hvad sensoren fysisk måler, og hvordan firmware angiver en manglende måling. |
+
+### Første fælles prøve
+
+Forslaget er at følge én sensorobservation fra et testskab gennem ESP32 → Mosquitto på Pi → Pi-tjeneste → central API → dashboard. Prøven kan gennemføres uden at aktivere låsen. En dørkontakt kan eksempelvis bekræfte, at døren er lukket. En visning af riglens position kræver en observation af selve riglen.
+
+1. **Aftal beskeden.** Vælg én sensor. Skriv et eksempel med skabs-/enheds-ID, entydigt hændelses-ID, måletid med tidszone, måletype og værdi. Aftal også skemaversion, tidskilde, grænsen for en forældet måling og sammenhængen mellem enheds-ID og skabets UUID.
+2. **Prøv begge forbindelser.** De ansvarlige for ESP32 og Pi aftaler topic, retning, QoS, retained-politik og klientrettigheder. De ansvarlige for Pi og web aftaler transport, tjenesteidentiteter, kvittering og gensendelse. Brug samme eksempel på begge grænser. Fastlæg, hvilke observationer SQLite skal bevare under udfald.
+3. **Følg observationen.** Sammenhold én fysisk måling med beskeden på Pi og værdien i dashboardet via hændelses-ID. Afbryd forbindelsen i testmiljøet, og kontrollér, at visningen bliver forældet efter den aftalte frist. Gensend samme observation og derefter en ældre observation. Forvent én registrering af den gentagne hændelse og bevarelse af den nyeste måling. Et skab uden målinger skal vise ukendt tilstand.
+4. **Registrér resultatet.** Angiv dato, firmware- og softwareversioner, testskab, observeret resultat og hvilke led der brugte en simulator. En prøve med en syntetisk besked kan verificere modtageren. En fysisk ende-til-ende-prøve kræver også sensor og ESP32.
+
+Følgende syntetiske observation af en dørkontakt er et forslag til gruppens første testbesked. Feltnavne, sensor og værdier er åbne for aftale. Brug kun eksemplet i et isoleret testmiljø.
+
+```json
+{
+  "schemaVersion": 1,
+  "eventId": "test-event-001",
+  "deviceId": "test-esp32-01",
+  "observedAt": "2026-11-24T10:00:00Z",
+  "measurement": "door_contact",
+  "value": "closed"
+}
+```
+
+Med en aftalt kobling mellem `test-esp32-01` og et testskab skal modtageren kunne placere målingen på det skab. Ved et ukendt enheds-ID skal modtageren afvise observationen og bevare den senest kendte tilstand.
+
+Fysisk oplåsning er en senere milepæl. Den planlagte vej går fra browser via autoriseret central API til Pi og videre via MQTT til ESP32. Knyt anmodning, eventuel afvisning, kommandosvar og efterfølgende sensorobservation til samme korrelations-ID. En MQTT-kvittering viser alene noget om beskedlevering. Se komponenternes arbejdsnoter og kriterierne for fysisk afprøvning. [Raspberry Pi](../services/local-api/README.md) · [ESP32](../firmware/esp32/README.md) · [Sikkerhedsgrundlag](SECURITY.md)
 
 ## Sikkerhed efter weekendssprintet
 
@@ -81,6 +105,12 @@ Kontrollerne køres på Linux med Node.js 22.23.5, npm 10.9.9, Docker Compose 5.
 | Compose-runtime og persistens | Bestået. Web kørte som `node` med skrivebeskyttet rodfilsystem, fjernede capabilities og loopback-binding. PostgreSQL var healthy uden publiceret port. HTTP-kontrollen verificerede login, formularer, CSS, logout og tilbagekaldelse af den gamle session. Efter genstart af webcontaineren kunne det arkiverede udstyr læses fra samme database. |
 
 Databaseprøverne brugte et nyt, isoleret Compose-volumen. Visuel test i en browser, restore-prøve og kontrol af OS-pakker i containerimages er stadig åbne.
+
+## Dokumentationskontrol · 24. november 2026
+
+Lokale dokumentlinks og overskriftsankre blev kontrolleret. Compose-konfigurationen med profilen `ops` bestod valideringen og angav tjenesterne `db`, `web` og `ops`. Vitest bestod 20 tests. De 12 databaseintegrationstests blev sprunget over, fordi testforbindelserne var udeladt.
+
+En særskilt dump-/restore-prøve kørte i en isoleret PostgreSQL 17-container med migrationernes SQL og en syntetisk skabsregistrering. Prøven bekræftede registreringen, læseadgang og udvalgte rettigheder fra 0002 efter gendannelse, herunder at webrollen fortsat var afskåret fra at ændre brugerrollen. Driftsbackup og gendannelse af hele miljøet med migrationsjournal afventer en særskilt prøve. MQTT, Pi, ESP32 og fysisk låsestyring er fortsat uverificerede i projektet.
 
 ## Åbne beslutninger og næste milepæle
 

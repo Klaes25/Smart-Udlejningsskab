@@ -1,6 +1,6 @@
 # Sikkerhedsgrundlag
 
-**22. november 2026**
+**24. november 2026**
 
 Iteration 2 erstatter den åbne demo med et lukket administrationsområde. Se [projektstatus](PROJECT_CONTEXT.md) for aktuelle testresultater og [auditen](SECURITY_AUDIT_2026-11-19.md) for den historiske baseline.
 
@@ -22,7 +22,7 @@ Beskyt skolens udstyr, personer, bruger- og udlånsdata, enhedsidentiteter og h�
 
 ## Identitet, data og audit
 
-Vælg en etableret identitetsudbyder. Afklar MFA for administratorer. Serveren skal kontrollere rolle, ejerskab og konkret handling. Afled brugeridentitet fra en verificeret session. Ved cookie-sessioner skal sikre attributter, sessionsudløb og CSRF-beskyttelse gennemgås. Validér typer, længder og tilladte værdier og brug parametriserede databasekald. Send kun nødvendige felter. Brug passende sikkerhedsheaders og undgå delte caches og offentlige statiske builds for personlige eller administrative svar.
+Webappen bruger Better Auth til brugeridentitet. Vælg særskilte tjeneste- og enhedsidentiteter til forbindelserne mellem central API, Pi og ESP32. Afklar MFA for administratorer. Serveren skal kontrollere rolle, ejerskab og konkret handling. Afled brugeridentitet fra en verificeret session. Ved cookie-sessioner skal sikre attributter, sessionsudløb og CSRF-beskyttelse gennemgås. Validér typer, længder og tilladte værdier og brug parametriserede databasekald. Send kun nødvendige felter. Brug passende sikkerhedsheaders og undgå delte caches og offentlige statiske builds for personlige eller administrative svar.
 
 Fastlæg formål, adgang, opbevaring og sletning for persondata og backups med skolen. Kamera kræver særskilt stillingtagen til formål og dataminimering. Registrér sikkerhedshændelser med tid, aktør eller enhed, mål, resultat og korrelations-ID. Begræns logadgang og beskyt integritet. Credentials, komplette tokens og unødvendige persondata hører ikke hjemme i loggen.
 
@@ -31,6 +31,8 @@ Fastlæg formål, adgang, opbevaring og sletning for persondata og backups med s
 Brug HTTPS eksternt og godkendt, krypteret kommunikation mellem Azure og Pi med verificerbare tjenesteidentiteter. Hold skoleklienter, administration og skabets enheder i adskilte tillidszoner. Planlæg en afgrænset Azure–Pi-forbindelse med mindst mulig indgående eksponering. Begræns MQTT til enhedsnettet, med individuelle klientidentiteter og topic-ACL'er.
 
 Tilfør secrets ved kørsel gennem en godkendt secret-tjeneste eller beskyttet konfiguration. Hold dem ude af Git, browserpakker og containerlag. Planlæg rotation, tilbagekaldelse og adgang pr. miljø og pr. enhed. Patch Pi, begræns SSH og tjenestebrugere, og planlæg afprøvet backup og gendannelse. Vurder verificerede firmwareopdateringer, sikker opstart og beskyttelse af ESP32-nøglemateriale i hardwarevalget.
+
+Ved den første telemetriprøve skal modtageren kontrollere, at afsenderen må rapportere for det angivne skab. Bevar måletiden ved videresendelse og vis, når en observation er forældet. Hold brugeroplysninger og sessionscookies ude af MQTT-beskeder. [Fælles prøve](PROJECT_CONTEXT.md#første-fælles-prøve)
 
 ## Elektronisk lås
 

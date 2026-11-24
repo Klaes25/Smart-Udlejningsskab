@@ -1,5 +1,7 @@
 # Beslutningslog
 
+Rækkerne beskriver beslutninger på den angivne dato. Demonstrationsdata blev udfaset med PostgreSQL i iteration 2. Åbne valg om MQTT, Raspberry Pi og ESP32 står i [integrationsplanen](PROJECT_CONTEXT.md#første-fælles-prøve), indtil gruppen har truffet en beslutning.
+
 | Dato | Beslutning | Begrundelse | Konsekvenser |
 | --- | --- | --- | --- |
 | 19. november 2026 | Saml webapp, planlagte komponenter og dokumentation i ét repository. | Gruppen kan gennemgå komponentgrænser og dokumentation samlet. | Kun webappen bygges og startes i iteration 1. |
