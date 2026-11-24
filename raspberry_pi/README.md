@@ -80,7 +80,7 @@ python -m scripts.predict_return --image billeder/aflevering.jpg --expected usb_
 ```
 
 Til et USB-webcam bruges `--source usb --device 0`. Lågens tilstand er indtil
-videre simuleret med `--door-closed`.
+videre simuleret med `--door-closed` i `predict_return.py`. Kameratjenesten læser i stedet lågens status fra MQTT (se nedenfor).
 
 ## MQTT (valgfrit)
 
@@ -107,7 +107,7 @@ MobileNetV2 i 8 epoker på klasserne `sd_adapter`, `tom` og `usb_stik`. Der var
 | tom | 0 | 3 | 0 |
 | usb_stik | 1 | 0 | 2 |
 
-SD-adapter og USB-stik forveksles. Det ville give falske godkendelser.
+SD-adapter og USB-stik forveksles én gang hver. Ved grænsen 0,85 blev begge fanget (sikkerhed 0,72 og 0,47 → `AFVENTER_KONTROL`), så der var ingen falske godkendelser – men heller ingen korrekte godkendelser.
 Testsættet er for lille til at være pålideligt. Modellen skal gentrænes med
 billeder fra skabets kamera (#36).
 
@@ -119,3 +119,31 @@ billeder fra skabets kamera (#36).
 - Grænsen på 0,85 er ikke valideret.
 - Lågesensor, RFID/PIN, adgangskontrol (F14/F15) og Azure-synkronisering (F13)
   er ikke en del af dette delsystem.
+## Kameratjeneste via MQTT (`scripts/kamera_service.py`)
+
+Gør Pi'en til en del af systemet: lytter på `kamera/anmodning`, tager billede,
+kører modellen, gemmer lokalt og svarer på `kamera/resultat` (base-topic
+`udlaansskab/skab1/`, se gruppens MQTT-aftale).
+
+```bash
+# På Pi'en (broker på samme maskine):
+.venv/bin/python -m scripts.kamera_service --lens-position 5.9
+# Test uden kamera:
+.venv/bin/python -m scripts.kamera_service --test-billede dataset/test/usb_stik/1.jpg
+```
+
+Simulér backend og Arduino fra en anden terminal:
+```bash
+mosquitto_sub -h localhost -t 'udlaansskab/#' -v            # se alt
+mosquitto_pub -h localhost -r -t udlaansskab/skab1/laage/status -m '{"lukket":true}'
+mosquitto_pub -h localhost -t udlaansskab/skab1/kamera/anmodning \
+  -m '{"anmodning_id":"a1","forventet_type":"usb_stik","udlaan_id":42}'
+```
+
+Sikkerhedsregler:
+- Lågens status kommer fra `laage/status` (retained). Ukendt status = ikke lukket → aldrig `GODKENDT`.
+- Ugyldige beskeder afvises; har de et `anmodning_id`, svares med `status: "FEJL"`.
+- Samme `anmodning_id` to gange (QoS 1 kan levere dubletter) giver samme svar og gemmes kun én gang.
+- `pi/forbindelse`: `online`/`offline`, med Last Will ved nedbrud.
+- Svaret indeholder `billede_ms` og `inference_ms` til måling af ydeevne.
+- Ekstern broker kræver `MQTT_TLS=1`; ukrypteret kun mod localhost.

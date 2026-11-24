@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""Kameratjeneste: lytter på MQTT og kontrollerer afleveringer.
+
+Flow (se MQTT-aftalen, base-topic udlaansskab/<skab>/):
+  laage/status      (Arduino -> alle, retained)  -> tjenesten husker om lågen er lukket
+  kamera/anmodning  (backend -> Pi)              -> tag billede, kør model, gem lokalt
+  kamera/resultat   (Pi -> backend)              <- svar med samme anmodning_id
+  pi/forbindelse    (Pi -> alle, retained)       <- "online"/"offline" (Last Will)
+
+Start på Pi'en:
+  .venv/bin/python -m scripts.kamera_service --lens-position 5.9
+Test uden kamera:
+  .venv/bin/python -m scripts.kamera_service --test-billede dataset/test/usb_stik/1.jpg
+"""
+from collections import OrderedDict
+from datetime import datetime, timezone
+from pathlib import Path
+import argparse
+import json
+import logging
+import os
+import queue
+import shutil
+import signal
+import time
+
+from udlaan_ml.anmodning import (
+    UgyldigAnmodning, fejlsvar, fortolk_anmodning, fortolk_laage_status,
+)
+from udlaan_ml.classifier import BilledKlassifikator
+from udlaan_ml.workflow import registrer_aflevering
+
+log = logging.getLogger("kamera_service")
+LOKALE_VAERTER = {"127.0.0.1", "localhost", "::1"}
+
+
+class KameraTjeneste:
+    def __init__(self, args):
+        self.args = args
+        base = f"udlaansskab/{args.skab}"
+        self.topic_anmodning = f"{base}/kamera/anmodning"
+        self.topic_resultat = f"{base}/kamera/resultat"
+        self.topic_laage = f"{base}/laage/status"
+        self.topic_forbindelse = f"{base}/pi/forbindelse"
+
+        self.model = BilledKlassifikator(args.model, args.labels)
+        log.info("Model indlæst. Klasser: %s", self.model.labels)
+
+        if args.test_billede:
+            self.kamera = None
+            log.warning("TESTTILSTAND: bruger %s i stedet for kameraet", args.test_billede)
+        else:
+            from udlaan_ml.kamera import Kamera
+            self.kamera = Kamera(lens_position=args.lens_position)
+            log.info("Kamera klar (fokus: %s)",
+                     "autofokus" if args.lens_position is None else f"låst {args.lens_position}")
+
+        # None = ukendt. Behandles som 'ikke lukket', så intet godkendes uden besked fra lågen.
+        self.laage_lukket: bool | None = None
+        # Anmodninger fra MQTT-tråden behandles i hovedtråden (kamera og model er langsomme).
+        self.koe: queue.Queue = queue.Queue()
+        # QoS 1 kan levere samme besked to gange. Gentagne id'er får det gemte svar igen,
+        # så samme aflevering ikke registreres to gange i databasen.
+        self.tidligere_svar: OrderedDict[str, dict] = OrderedDict()
+        self.stopper = False
+        self.client = self._lav_mqtt_klient()
+
+    # ---------- MQTT ----------
+    def _lav_mqtt_klient(self):
+        import paho.mqtt.client as mqtt
+        a = self.args
+        if a.host not in LOKALE_VAERTER and os.getenv("MQTT_TLS") != "1":
+            raise SystemExit("Ekstern MQTT-broker kræver MQTT_TLS=1 (ukrypteret kun lokalt)")
+        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"pi-kamera-{a.skab}")
+        if os.getenv("MQTT_USERNAME"):
+            client.username_pw_set(os.getenv("MQTT_USERNAME"), os.getenv("MQTT_PASSWORD"))
+        if os.getenv("MQTT_TLS") == "1":
+            client.tls_set(ca_certs=os.getenv("MQTT_CA_CERT") or None)
+        # Last Will: brokeren melder selv 'offline', hvis Pi'en forsvinder uden at sige farvel.
+        client.will_set(self.topic_forbindelse, "offline", qos=1, retain=True)
+        client.on_connect = self._paa_forbindelse
+        client.on_message = self._paa_besked
+        client.on_disconnect = self._paa_afbrydelse
+        return client
+
+    def _paa_afbrydelse(self, client, userdata, flags, reason_code, properties):
+        if not self.stopper:  # ved pæn nedlukning er afbrydelsen forventet
+            log.warning("Mistede forbindelse (%s) – prøver igen", reason_code)
+
+    def _paa_forbindelse(self, client, userdata, flags, reason_code, properties):
+        if reason_code.is_failure:
+            log.error("Broker afviste forbindelsen: %s", reason_code)
+            return
+        log.info("Forbundet til broker %s:%s", self.args.host, self.args.port)
+        # Abonnér her (ikke kun ved start), så det også sker efter en genforbindelse.
+        client.subscribe([(self.topic_anmodning, 1), (self.topic_laage, 1)])
+        client.publish(self.topic_forbindelse, "online", qos=1, retain=True)
+
+    def _paa_besked(self, client, userdata, msg):
+        # Kører i MQTT-tråden: kun hurtigt arbejde her.
+        if msg.topic == self.topic_laage:
+            self.laage_lukket = fortolk_laage_status(msg.payload)
+            log.info("Låge: %s", {True: "lukket", False: "åben", None: "ukendt/ugyldig"}[self.laage_lukket])
+        elif msg.topic == self.topic_anmodning:
+            self.koe.put(msg.payload)
+
+    def _send_resultat(self, svar: dict):
+        tekst = json.dumps(svar, ensure_ascii=False)
+        info = self.client.publish(self.topic_resultat, tekst, qos=1, retain=False)
+        info.wait_for_publish(timeout=5)
+        log.info("Sendt %s: %s", self.topic_resultat, tekst)
+
+    # ---------- Behandling ----------
+    def behandl(self, payload: bytes):
+        try:
+            anmodning = fortolk_anmodning(payload, self.model.labels)
+        except UgyldigAnmodning as fejl:
+            log.warning("Ugyldig anmodning: %s", fejl)
+            if fejl.anmodning_id:  # uden id kan backenden ikke koble svaret til noget
+                self._send_resultat(fejlsvar(fejl.anmodning_id, str(fejl)))
+            return
+
+        if anmodning.anmodning_id in self.tidligere_svar:
+            log.info("Gentaget anmodning %s – sender tidligere svar", anmodning.anmodning_id)
+            self._send_resultat(self.tidligere_svar[anmodning.anmodning_id])
+            return
+
+        try:
+            svar = self._kontroller(anmodning)
+        except Exception as exc:  # kamera/model/database fejlede – aldrig en godkendelse
+            log.exception("Kontrol fejlede")
+            svar = fejlsvar(anmodning.anmodning_id, f"Intern fejl: {exc}")
+
+        self.tidligere_svar[anmodning.anmodning_id] = svar
+        while len(self.tidligere_svar) > 200:
+            self.tidligere_svar.popitem(last=False)
+        self._send_resultat(svar)
+
+    def _kontroller(self, anmodning) -> dict:
+        tidspunkt = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+        sti = self.args.billede_mappe / f"{tidspunkt}_{anmodning.anmodning_id}.jpg"
+
+        t0 = time.perf_counter()
+        if self.kamera:
+            self.kamera.tag_billede(sti)
+        else:
+            sti.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(self.args.test_billede, sti)
+        t1 = time.perf_counter()
+        forudsigelse = self.model.forudsig(sti)
+        t2 = time.perf_counter()
+
+        haendelse = registrer_aflevering(
+            self.args.db,
+            forventet_type=anmodning.forventet_type,
+            genkendt_type=forudsigelse.label,
+            sikkerhed=forudsigelse.score,
+            laage_lukket=self.laage_lukket is True,
+            graense=self.args.threshold,
+        )
+        svar = haendelse.som_dict()
+        svar.update({
+            "anmodning_id": anmodning.anmodning_id,
+            "udlaan_id": anmodning.udlaan_id,
+            "billede": sti.name,
+            "billede_ms": round((t1 - t0) * 1000),
+            "inference_ms": round((t2 - t1) * 1000),
+        })
+        return svar
+
+    # ---------- Hovedløkke ----------
+    def koer(self):
+        stop = False
+
+        def afslut(*_):
+            nonlocal stop
+            stop = True
+        signal.signal(signal.SIGTERM, afslut)
+        signal.signal(signal.SIGINT, afslut)
+
+        self.client.connect_async(self.args.host, self.args.port, keepalive=30)
+        self.client.loop_start()  # MQTT kører i baggrundstråd og genforbinder selv
+        log.info("Lytter på %s (stop med Ctrl+C)", self.topic_anmodning)
+        try:
+            while not stop:
+                try:
+                    payload = self.koe.get(timeout=0.5)
+                except queue.Empty:
+                    continue
+                self.behandl(payload)
+        finally:
+            log.info("Stopper …")
+            self.stopper = True
+            # Pæn nedlukning: meld selv 'offline' (Last Will bruges kun ved nedbrud).
+            self.client.publish(self.topic_forbindelse, "offline", qos=1, retain=True).wait_for_publish(timeout=2)
+            self.client.loop_stop()
+            self.client.disconnect()
+            if self.kamera:
+                self.kamera.luk()
+
+
+def main():
+    p = argparse.ArgumentParser(description="MQTT-kameratjeneste til afleveringskontrol")
+    p.add_argument("--host", default="localhost", help="MQTT-broker (standard: localhost)")
+    p.add_argument("--port", type=int, default=1883)
+    p.add_argument("--skab", default="skab1", help="Skabets id i topic'et")
+    p.add_argument("--model", type=Path, default=Path("models/udlaan_model.tflite"))
+    p.add_argument("--labels", type=Path, default=Path("models/labels.txt"))
+    p.add_argument("--db", type=Path, default=Path("data/udlaan.db"))
+    p.add_argument("--threshold", type=float, default=0.85)
+    p.add_argument("--lens-position", type=float, default=None,
+                   help="Låst fokus i dioptrier (1/afstand i m). Udelades: autofokus")
+    p.add_argument("--billede-mappe", type=Path, default=Path("billeder/afleveringer"))
+    p.add_argument("--test-billede", type=Path,
+                   help="Brug denne fil i stedet for kameraet (test uden hardware)")
+    args = p.parse_args()
+    if args.test_billede and not args.test_billede.is_file():
+        raise SystemExit(f"Testbillede findes ikke: {args.test_billede}")
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    KameraTjeneste(args).koer()
+
+
+if __name__ == "__main__":
+    main()
