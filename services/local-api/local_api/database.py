@@ -1,0 +1,114 @@
+"""Lokal SQLite på Pi'en. Alle queries er parametriserede."""
+from datetime import datetime, timezone
+from pathlib import Path
+import json
+import sqlite3
+
+from local_api.beskeder import Observation
+
+_SKEMA = """
+CREATE TABLE IF NOT EXISTS haendelser (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    haendelse_id  TEXT UNIQUE,              -- NULL for tilstandsskift
+    skab          TEXT NOT NULL,
+    emne          TEXT NOT NULL,
+    data_json     TEXT NOT NULL,
+    modtaget_utc  TEXT NOT NULL,
+    videresendt   INTEGER NOT NULL DEFAULT 0 -- til senere videresendelse til central API
+);
+CREATE TABLE IF NOT EXISTS tilstand (
+    skab          TEXT NOT NULL,
+    emne          TEXT NOT NULL,
+    vaerdi        TEXT NOT NULL,
+    opdateret_utc TEXT NOT NULL,
+    PRIMARY KEY (skab, emne)
+);
+"""
+
+
+def _forbind(sti: Path) -> sqlite3.Connection:
+    conn = sqlite3.connect(sti, timeout=5)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def opret(sti: Path) -> None:
+    sti = Path(sti)
+    sti.parent.mkdir(parents=True, exist_ok=True)
+    with _forbind(sti) as conn:
+        conn.execute("PRAGMA journal_mode=WAL")  # API'et kan læse, mens MQTT skriver
+        conn.executescript(_SKEMA)
+
+
+def gem(sti: Path, skab: str, obs: Observation) -> bool:
+    """Gem en observation. Returnerer True, hvis den var ny.
+
+    Hændelser med samme id gemmes kun én gang. En tilstand gemmes kun som
+    hændelse, når værdien ændres, så retained beskeder ved genforbindelse
+    ikke giver dubletter.
+    """
+    nu = datetime.now(timezone.utc).isoformat()
+    data_json = json.dumps(obs.data, ensure_ascii=False)
+    conn = _forbind(sti)
+    try:
+        with conn:  # én transaktion: tilstand og hændelse gemmes samlet eller slet ikke
+            if obs.tilstand is not None:
+                raekke = conn.execute(
+                    "SELECT vaerdi FROM tilstand WHERE skab = ? AND emne = ?", (skab, obs.emne)
+                ).fetchone()
+                if raekke and raekke["vaerdi"] == obs.tilstand:
+                    return False
+                conn.execute(
+                    "INSERT INTO tilstand (skab, emne, vaerdi, opdateret_utc) VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT (skab, emne) DO UPDATE SET vaerdi = excluded.vaerdi, "
+                    "opdateret_utc = excluded.opdateret_utc",
+                    (skab, obs.emne, obs.tilstand, nu),
+                )
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO haendelser (haendelse_id, skab, emne, data_json, modtaget_utc) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (obs.haendelse_id, skab, obs.emne, data_json, nu),
+            )
+            return cur.rowcount == 1
+    finally:
+        conn.close()
+
+
+def hent_haendelser(sti: Path, antal: int = 50) -> list[dict]:
+    conn = _forbind(sti)
+    try:
+        raekker = conn.execute(
+            "SELECT id, haendelse_id, skab, emne, data_json, modtaget_utc, videresendt "
+            "FROM haendelser ORDER BY id DESC LIMIT ?",
+            (antal,),
+        ).fetchall()
+    finally:
+        conn.close()
+    return [
+        {**{k: r[k] for k in r.keys() if k != "data_json"},
+         "videresendt": bool(r["videresendt"]), "data": json.loads(r["data_json"])}
+        for r in raekker
+    ]
+
+
+def hent_tilstand(sti: Path, skab: str) -> dict:
+    conn = _forbind(sti)
+    try:
+        raekker = conn.execute(
+            "SELECT emne, vaerdi, opdateret_utc FROM tilstand WHERE skab = ? ORDER BY emne", (skab,)
+        ).fetchall()
+    finally:
+        conn.close()
+    return {r["emne"]: {"vaerdi": r["vaerdi"], "opdateret_utc": r["opdateret_utc"]} for r in raekker}
+
+
+def er_tilgaengelig(sti: Path) -> bool:
+    try:
+        conn = _forbind(sti)
+        try:
+            conn.execute("SELECT 1 FROM haendelser LIMIT 1")
+        finally:
+            conn.close()
+        return True
+    except sqlite3.Error:
+        return False

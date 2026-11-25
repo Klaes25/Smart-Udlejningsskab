@@ -1,0 +1,5 @@
+# Lokal SQLite kan indeholde udlånsdata
+data/
+*.db
+*.db-wal
+*.db-shm
