@@ -8,7 +8,7 @@ import logging
 from fastapi import FastAPI, Query
 from fastapi.responses import JSONResponse
 
-from local_api import database
+from local_api import database, udbakke
 from local_api.config import Indstillinger
 
 
@@ -39,7 +39,8 @@ def lav_app(ind: Indstillinger | None = None) -> FastAPI:
         ok = db_ok and (mqtt["forbundet"] or not ind.start_mqtt)
         return JSONResponse(
             status_code=200 if ok else 503,
-            content={"status": "ok" if ok else "fejl", "database": db_ok, "mqtt": mqtt, "skab": ind.skab},
+            content={"status": "ok" if ok else "fejl", "database": db_ok, "mqtt": mqtt, "skab": ind.skab,
+                     "udbakke": udbakke.status(ind.db_sti) if db_ok else None},
         )
 
     @app.get("/haendelser")

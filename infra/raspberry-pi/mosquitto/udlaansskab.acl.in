@@ -1,0 +1,25 @@
+# Udlånsskab: topic-rettigheder pr. MQTT-bruger (#22). Installeres af opsaet-mosquitto.sh.
+# Deny-by-default: en bruger har KUN de rettigheder, der står under den.
+# Ingen bruger må endnu skrive laas/kommando eller kamera/anmodning. De gives
+# først til den autoriserede backend, når kommandovejen er designet (AGENTS.md).
+
+user pi-local-api
+topic read udlaansskab/@SKAB@/kamera/resultat
+topic read udlaansskab/@SKAB@/laage/status
+topic read udlaansskab/@SKAB@/laas/status
+topic read udlaansskab/@SKAB@/arduino/forbindelse
+topic read udlaansskab/@SKAB@/pi/forbindelse
+topic write udlaansskab/@SKAB@/backend/forbindelse
+
+user pi-kamera
+topic read udlaansskab/@SKAB@/kamera/anmodning
+topic read udlaansskab/@SKAB@/laage/status
+topic write udlaansskab/@SKAB@/kamera/resultat
+topic write udlaansskab/@SKAB@/pi/forbindelse
+
+user esp32-@SKAB@
+topic write udlaansskab/@SKAB@/laage/status
+topic write udlaansskab/@SKAB@/laas/status
+topic write udlaansskab/@SKAB@/laas/svar
+topic write udlaansskab/@SKAB@/arduino/forbindelse
+topic read udlaansskab/@SKAB@/laas/kommando

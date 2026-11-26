@@ -1,0 +1,17 @@
+# Udlånsskab: Mosquitto-opsætning (#22). Installeres af opsaet-mosquitto.sh.
+#
+# Deny-by-default: alle klienter skal logge ind, og ACL-filen bestemmer,
+# hvilke topics hver klient må læse og skrive. Alt andet afvises.
+allow_anonymous false
+password_file @ETC@/mosquitto/udlaansskab.passwd
+acl_file @ETC@/mosquitto/udlaansskab.acl
+
+# Tjenester på Pi'en selv (local-api, kamera). Kun loopback, så trafikken
+# aldrig forlader Pi'en. Login kræves stadig.
+listener @PORT_LOKAL@ 127.0.0.1
+
+# ESP32 og andre enheder på skabets net. Kun TLS (1.2 eller nyere).
+listener @PORT_TLS@
+cafile @ETC@/mosquitto/certs/ca.crt
+certfile @ETC@/mosquitto/certs/server.crt
+keyfile @ETC@/mosquitto/certs/server.key
