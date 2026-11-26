@@ -1,0 +1,9 @@
+# Samler skabets tjenester, så de kan styres samlet:
+#   sudo systemctl restart udlaansskab.target
+[Unit]
+Description=Udlånsskab: alle Pi-tjenester
+Wants=mosquitto.service udlaansskab-local-api.service udlaansskab-kamera.service
+After=mosquitto.service
+
+[Install]
+WantedBy=multi-user.target

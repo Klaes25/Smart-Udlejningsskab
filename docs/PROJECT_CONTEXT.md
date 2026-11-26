@@ -112,6 +112,12 @@ Lokale dokumentlinks og overskriftsankre blev kontrolleret. Compose-konfiguratio
 
 En særskilt dump-/restore-prøve kørte i en isoleret PostgreSQL 17-container med migrationernes SQL og en syntetisk skabsregistrering. Prøven bekræftede registreringen, læseadgang og udvalgte rettigheder fra 0002 efter gendannelse, herunder at webrollen fortsat var afskåret fra at ændre brugerrollen. Driftsbackup og gendannelse af hele miljøet med migrationsjournal afventer en særskilt prøve. MQTT, Pi, ESP32 og fysisk låsestyring er fortsat uverificerede i projektet.
 
+## Raspberry Pi og MQTT · 26. november 2026
+
+Gruppens MQTT-aftale står nu i [MQTT.md](MQTT.md). Mosquitto-opsætningen i [infra/raspberry-pi](../infra/raspberry-pi/README.md) kræver login for alle klienter, giver hver klient egne topics via ACL og bruger TLS på port 8883 for enheder på skabets net. Pi-tjenesterne forbinder via loopback. Ingen konto må endnu publicere låsekommandoer. Pi-tjenesten og kameratjenesten kan startes automatisk med systemd. Pi-tjenesten har en udbakke, der gemmer hændelser til videresendelse. Selve afsendelsen til central API afventer en aftale med den webansvarlige. En [Arduino-simulator](../services/arduino-sim/README.md) gør det muligt at teste kæden uden hardware.
+
+Kontroller den 26. november på en udviklingsmaskine med Mosquitto 2.1.2 og kun testdata: local-api bestod 42 tests og simulatoren 17. Brokerscriptet kørte i testtilstand. Anonyme klienter og klienter uden TLS blev afvist. Simulatoren forbandt over TLS med eget login, og local-api gemte forløbet med dubletter frasorteret. Projektets Raspberry Pi 3, ESP32 og den rigtige kameratjeneste er ikke afprøvet.
+
 ## Åbne beslutninger og næste milepæle
 
 - Aftal kontogendannelse, administrator-MFA, datalagring og godkendt backup-/restore-proces, før persondata lægges ind i et delt miljø.

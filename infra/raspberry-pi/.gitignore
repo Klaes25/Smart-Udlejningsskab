@@ -1,0 +1,10 @@
+# Nøglemateriale og passwords må aldrig committes (AGENTS.md).
+*.key
+*.pem
+*.crt
+*.csr
+*.srl
+*.passwd
+*.env
+!*.env.example
+certs/

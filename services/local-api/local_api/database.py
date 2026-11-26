@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import json
 import sqlite3
+import uuid
 
 from local_api.beskeder import Observation
 
@@ -14,7 +15,7 @@ CREATE TABLE IF NOT EXISTS haendelser (
     emne          TEXT NOT NULL,
     data_json     TEXT NOT NULL,
     modtaget_utc  TEXT NOT NULL,
-    videresendt   INTEGER NOT NULL DEFAULT 0 -- til senere videresendelse til central API
+    videresendt   INTEGER NOT NULL DEFAULT 0 -- udbakke: 0 ventende, 1 sendt, 2 afvist (se udbakke.py)
 );
 CREATE TABLE IF NOT EXISTS tilstand (
     skab          TEXT NOT NULL,
@@ -32,12 +33,35 @@ def _forbind(sti: Path) -> sqlite3.Connection:
     return conn
 
 
+# Kolonner til udbakken. Tilføjes også til eksisterende databaser (fx på test-Pi'en).
+_UDBAKKE_KOLONNER = {
+    "uuid": "TEXT",                                # fast id, som følger hændelsen til central API
+    "forsoeg": "INTEGER NOT NULL DEFAULT 0",       # antal mislykkede afsendelser
+    "naeste_forsoeg_utc": "TEXT",                  # NULL = klar nu
+    "sidste_fejl": "TEXT",
+    "videresendt_utc": "TEXT",
+}
+
+
 def opret(sti: Path) -> None:
     sti = Path(sti)
     sti.parent.mkdir(parents=True, exist_ok=True)
-    with _forbind(sti) as conn:
-        conn.execute("PRAGMA journal_mode=WAL")  # API'et kan læse, mens MQTT skriver
-        conn.executescript(_SKEMA)
+    conn = _forbind(sti)
+    try:
+        with conn:
+            conn.execute("PRAGMA journal_mode=WAL")  # API'et kan læse, mens MQTT skriver
+            conn.executescript(_SKEMA)
+            findes = {r["name"] for r in conn.execute("PRAGMA table_info(haendelser)")}
+            for navn, type_ in _UDBAKKE_KOLONNER.items():
+                if navn not in findes:
+                    # Navn og type kommer fra konstanten ovenfor, ikke fra input.
+                    conn.execute(f"ALTER TABLE haendelser ADD COLUMN {navn} {type_}")
+            for (raekke_id,) in conn.execute("SELECT id FROM haendelser WHERE uuid IS NULL").fetchall():
+                conn.execute("UPDATE haendelser SET uuid = ? WHERE id = ?", (str(uuid.uuid4()), raekke_id))
+            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS haendelser_uuid ON haendelser (uuid)")
+            conn.execute("CREATE INDEX IF NOT EXISTS haendelser_udbakke ON haendelser (videresendt, id)")
+    finally:
+        conn.close()
 
 
 def gem(sti: Path, skab: str, obs: Observation) -> bool:
@@ -65,9 +89,9 @@ def gem(sti: Path, skab: str, obs: Observation) -> bool:
                     (skab, obs.emne, obs.tilstand, nu),
                 )
             cur = conn.execute(
-                "INSERT OR IGNORE INTO haendelser (haendelse_id, skab, emne, data_json, modtaget_utc) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (obs.haendelse_id, skab, obs.emne, data_json, nu),
+                "INSERT OR IGNORE INTO haendelser (uuid, haendelse_id, skab, emne, data_json, modtaget_utc) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (str(uuid.uuid4()), obs.haendelse_id, skab, obs.emne, data_json, nu),
             )
             return cur.rowcount == 1
     finally:
@@ -78,7 +102,7 @@ def hent_haendelser(sti: Path, antal: int = 50) -> list[dict]:
     conn = _forbind(sti)
     try:
         raekker = conn.execute(
-            "SELECT id, haendelse_id, skab, emne, data_json, modtaget_utc, videresendt "
+            "SELECT id, uuid, haendelse_id, skab, emne, data_json, modtaget_utc, videresendt "
             "FROM haendelser ORDER BY id DESC LIMIT ?",
             (antal,),
         ).fetchall()
@@ -86,7 +110,7 @@ def hent_haendelser(sti: Path, antal: int = 50) -> list[dict]:
         conn.close()
     return [
         {**{k: r[k] for k in r.keys() if k != "data_json"},
-         "videresendt": bool(r["videresendt"]), "data": json.loads(r["data_json"])}
+         "videresendt": r["videresendt"] == 1, "data": json.loads(r["data_json"])}
         for r in raekker
     ]
 

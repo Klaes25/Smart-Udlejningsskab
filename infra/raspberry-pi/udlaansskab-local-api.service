@@ -1,0 +1,44 @@
+# Lokal Pi-tjeneste (#15): MQTT -> SQLite + læsende API på 127.0.0.1:8000.
+# Installeres med install.sh, som erstatter @REPO@ og @BRUGER@.
+[Unit]
+Description=Udlånsskab: lokal Pi-tjeneste (FastAPI + MQTT)
+Documentation=file://@REPO@/services/local-api/README.md
+Wants=network-online.target mosquitto.service
+After=network-online.target mosquitto.service
+PartOf=udlaansskab.target
+# Giv op efter 5 fejlstarter på 2 minutter i stedet for at genstarte i ring.
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=exec
+User=@BRUGER@
+Group=@BRUGER@
+WorkingDirectory=@REPO@/services/local-api
+# MQTT-login, SKAB osv. Filen ligger uden for repoet og committes aldrig.
+EnvironmentFile=-/etc/udlaansskab/udlaansskab.env
+# Tjenestens eget MQTT-login (laves af opsaet-mosquitto.sh). Overskriver fælles værdier.
+EnvironmentFile=-/etc/udlaansskab/local-api.env
+Environment=PYTHONUNBUFFERED=1
+# API'et har ingen login og må kun lytte på loopback (#22).
+ExecStart=@REPO@/services/local-api/.venv/bin/uvicorn local_api.app:app --host 127.0.0.1 --port 8000
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=10
+
+# Begrænsning: tjenesten kan kun skrive i sin egen data-mappe.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=@REPO@/services/local-api/data
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=udlaansskab.target

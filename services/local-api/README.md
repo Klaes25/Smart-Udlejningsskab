@@ -1,6 +1,6 @@
 # Raspberry Pi og MQTT
 
-Pi-tjenesten (#15) abonnerer på de aftalte MQTT-topics, validerer beskederne og gemmer dem i lokal SQLite. Et læsende FastAPI-API viser hændelser og seneste tilstand. Videresendelse til central API og låsekommandoer er ikke lavet endnu. Brokerkonfigurationen er endnu ikke dokumenteret i repositoryet.
+Pi-tjenesten (#15) abonnerer på de aftalte MQTT-topics, validerer beskederne og gemmer dem i lokal SQLite. Et læsende FastAPI-API viser hændelser og seneste tilstand. Udbakken til videresendelse er lavet, men selve afsendelsen til central API afventer aftale med den webansvarlige. Låsekommandoer er ikke lavet. Brokeropsætningen med login, ACL og TLS er beskrevet i [infra/raspberry-pi](../../infra/raspberry-pi/README.md#mosquitto-login-acl-og-tls).
 
 ## Start
 
@@ -24,7 +24,7 @@ API'et har ingen login. Bind det derfor kun til `127.0.0.1`. Det må ikke ekspon
 
 ## MQTT
 
-Tjenesten lytter kun på disse topics under `udlaansskab/<skab>/`. Den abonnerer aldrig på `laas/kommando` eller andre kommandoer.
+Den fælles aftale står i [docs/MQTT.md](../../docs/MQTT.md). Tjenesten lytter kun på disse topics under `udlaansskab/<skab>/`. Den abonnerer aldrig på `laas/kommando` eller andre kommandoer.
 
 | Topic | Forventet besked | Gemmes |
 | --- | --- | --- |
@@ -42,6 +42,26 @@ Tjenesten melder selv `backend/forbindelse` = `online`/`offline` (retained, Last
 | `GET /health` | Status for database og MQTT, plus tællere for modtagne, gemte, dublerede og afviste beskeder. `503` hvis noget fejler. |
 | `GET /haendelser?antal=50` | Seneste hændelser, nyeste først (1-500). |
 | `GET /tilstand` | Seneste værdi for låge, lås og forbindelser. |
+
+## Udbakke (videresendelse)
+
+Alle gemte hændelser får et fast `uuid` og står som ventende i udbakken (`local_api/udbakke.py`), indtil de er sendt til central API. Eksisterende databaser opgraderes automatisk ved start.
+
+| Tilstand | Betydning |
+| --- | --- |
+| Ventende | Ikke sendt endnu, eller prøves igen efter en midlertidig fejl. Ventetid 5 s, 10 s, 20 s … op til 15 min (±20 %) |
+| Sendt | Modtageren har kvitteret. Sendes aldrig igen |
+| Afvist | Modtageren har afvist den permanent. Sendes ikke igen, og årsagen gemmes |
+
+`/health` viser `udbakke` med antal ventende, sendte, afviste og med fejl, plus tidspunktet for den ældste ventende hændelse.
+
+`Videresender` tager en `send`-funktion, der får en liste af beskeder og returnerer en kvittering. Ingen afsender er sat op endnu, så hændelserne samler sig i udbakken. Formatforslag til den webansvarlige:
+
+```json
+{"haendelse_uuid": "…", "skab": "skab1", "emne": "laage/status", "data": {"lukket": true}, "modtaget_utc": "2026-11-26T12:00:00+00:00"}
+```
+
+Modtageren skal fjerne dubletter på `haendelse_uuid`, fordi en hændelse kan blive sendt igen, hvis kvitteringen går tabt. Kun observationer fra de topics, tjenesten lytter på, kan videresendes. Udbakken kan aldrig indeholde en låsekommando.
 
 ## Test
 

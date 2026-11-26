@@ -1,0 +1,45 @@
+# Kameratjeneste (#13/#19): kamera/anmodning -> billede, model -> kamera/resultat.
+# Installeres med install.sh, som erstatter @REPO@ og @BRUGER@.
+[Unit]
+Description=Udlånsskab: kameratjeneste (billedgenkendelse via MQTT)
+Documentation=file://@REPO@/raspberry_pi/README.md
+Wants=network-online.target mosquitto.service
+After=network-online.target mosquitto.service
+PartOf=udlaansskab.target
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=exec
+User=@BRUGER@
+Group=@BRUGER@
+# Adgang til kameraet (/dev/video*, /dev/media*).
+SupplementaryGroups=video
+WorkingDirectory=@REPO@/raspberry_pi
+EnvironmentFile=-/etc/udlaansskab/udlaansskab.env
+# Tjenestens eget MQTT-login (laves af opsaet-mosquitto.sh). Overskriver fælles værdier.
+EnvironmentFile=-/etc/udlaansskab/kamera.env
+Environment=PYTHONUNBUFFERED=1
+Environment=SKAB=skab1
+Environment=KAMERA_ARGS=
+# KAMERA_ARGS sættes i env-filen, fx: KAMERA_ARGS=--lens-position 5.9
+ExecStart=@REPO@/raspberry_pi/.venv/bin/python -m scripts.kamera_service --skab ${SKAB} $KAMERA_ARGS
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+
+# Kameraet kræver adgang til enheder, så PrivateDevices er IKKE slået til her.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=@REPO@/raspberry_pi/data @REPO@/raspberry_pi/billeder
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=udlaansskab.target
