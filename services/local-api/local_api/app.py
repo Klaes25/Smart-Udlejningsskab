@@ -24,9 +24,20 @@ def lav_app(ind: Indstillinger | None = None) -> FastAPI:
             modtager = MqttModtager(ind)
             modtager.start()
         app.state.modtager = modtager
+        videresender = afsender = None
+        if ind.central_api_url:
+            from local_api.afsender import HttpAfsender
+            afsender = HttpAfsender(ind.central_api_url, ind.central_api_token, ind.skab,
+                                    ca_cert=ind.central_api_ca_cert)
+            videresender = udbakke.Videresender(ind.db_sti, afsender, interval=ind.videresend_interval)
+            videresender.start()
+        app.state.videresender = videresender
         try:
             yield
         finally:
+            if videresender:
+                videresender.stop()
+                afsender.luk()
             if modtager:
                 modtager.stop()
 
@@ -40,7 +51,8 @@ def lav_app(ind: Indstillinger | None = None) -> FastAPI:
         return JSONResponse(
             status_code=200 if ok else 503,
             content={"status": "ok" if ok else "fejl", "database": db_ok, "mqtt": mqtt, "skab": ind.skab,
-                     "udbakke": udbakke.status(ind.db_sti) if db_ok else None},
+                     "udbakke": udbakke.status(ind.db_sti) if db_ok else None,
+                     "videresendelse": app.state.videresender is not None},
         )
 
     @app.get("/haendelser")

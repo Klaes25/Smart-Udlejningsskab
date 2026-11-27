@@ -19,6 +19,8 @@ WorkingDirectory=@REPO@/services/local-api
 EnvironmentFile=-/etc/udlaansskab/udlaansskab.env
 # Tjenestens eget MQTT-login (laves af opsaet-mosquitto.sh). Overskriver fælles værdier.
 EnvironmentFile=-/etc/udlaansskab/local-api.env
+# Token til central API. Lægges i hånden, så opsaet-mosquitto.sh aldrig overskriver det.
+EnvironmentFile=-/etc/udlaansskab/central-api.env
 Environment=PYTHONUNBUFFERED=1
 # API'et har ingen login og må kun lytte på loopback (#22).
 ExecStart=@REPO@/services/local-api/.venv/bin/uvicorn local_api.app:app --host 127.0.0.1 --port 8000

@@ -70,6 +70,16 @@ Brug de navne og IP'er, som ESP32 forbinder til. De kommer i certifikatet, og fo
 - `/etc/udlaansskab/local-api.env` og `kamera.env` bruges automatisk af systemd-tjenesterne.
 - `/etc/udlaansskab/esp32-<skab>.txt` (kun root) gives til den firmwareansvarlige sammen med `/etc/mosquitto/certs/ca.crt`.
 
+### Token til central API
+
+Pi-tjenesten sender kun videre, når `CENTRAL_API_URL` står i `udlaansskab.env`. Tokenet ligger i sin egen fil, så `opsaet-mosquitto.sh` aldrig overskriver det:
+
+```bash
+sudo install -m 640 -o root -g "$USER" /dev/null /etc/udlaansskab/central-api.env
+sudoedit /etc/udlaansskab/central-api.env   # CENTRAL_API_TOKEN=<token fra den webansvarlige>
+sudo systemctl restart udlaansskab-local-api
+```
+
 Nøgler, certifikater og passwords ligger kun i `/etc` og må aldrig committes. `.gitignore` i denne mappe afviser dem. Scriptet advarer, hvis der findes en gammel `listener` i `/etc/mosquitto`, fx den tidligere port 1883 mod LAN. Den skal fjernes.
 
 ### Test 26-11-2026

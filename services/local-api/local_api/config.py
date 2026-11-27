@@ -1,5 +1,6 @@
 """Indstillinger læses fra miljøvariabler. Ingen credentials i koden."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 from pathlib import Path
 import os
 import re
@@ -13,18 +14,28 @@ class Indstillinger:
     mqtt_host: str = "localhost"
     mqtt_port: int = 1883
     mqtt_brugernavn: str | None = None
-    mqtt_adgangskode: str | None = None
+    mqtt_adgangskode: str | None = field(default=None, repr=False)
     mqtt_tls: bool = False
     mqtt_ca_cert: str | None = None
     skab: str = "skab1"
     db_sti: Path = Path("data/local_api.db")
     start_mqtt: bool = True
+    central_api_url: str | None = None   # None = ingen videresendelse, hændelser venter i udbakken
+    central_api_token: str | None = field(default=None, repr=False)
+    central_api_ca_cert: str | None = None
+    videresend_interval: float = 5.0
 
     def __post_init__(self):
         if not _GYLDIGT_SKAB.match(self.skab):
             raise ValueError("SKAB må kun indeholde a-z, 0-9 og _ (1-32 tegn)")
         if self.mqtt_host not in LOKALE_VAERTER and not self.mqtt_tls:
             raise ValueError("Ekstern MQTT-broker kræver MQTT_TLS=1 (ukrypteret kun lokalt)")
+        if self.central_api_url:
+            _tjek_central_url(self.central_api_url)
+            if not self.central_api_token:
+                raise ValueError("CENTRAL_API_URL kræver CENTRAL_API_TOKEN")
+        if self.videresend_interval <= 0:
+            raise ValueError("VIDERESEND_INTERVAL skal være større end 0")
 
     @property
     def base_topic(self) -> str:
@@ -42,4 +53,19 @@ class Indstillinger:
             skab=os.getenv("SKAB", "skab1"),
             db_sti=Path(os.getenv("LOCAL_API_DB", "data/local_api.db")),
             start_mqtt=os.getenv("LOCAL_API_MQTT", "1") != "0",
+            central_api_url=os.getenv("CENTRAL_API_URL") or None,
+            central_api_token=os.getenv("CENTRAL_API_TOKEN") or None,
+            central_api_ca_cert=os.getenv("CENTRAL_API_CA_CERT") or None,
+            videresend_interval=float(os.getenv("VIDERESEND_INTERVAL", "5")),
         )
+
+
+def _tjek_central_url(url: str) -> None:
+    """HTTPS kræves. Ukrypteret HTTP kun til en falsk modtager på samme maskine."""
+    d = urlsplit(url)
+    if d.scheme not in ("https", "http") or not d.hostname:
+        raise ValueError("CENTRAL_API_URL skal være en fuld https://-adresse")
+    if d.scheme == "http" and d.hostname not in LOKALE_VAERTER:
+        raise ValueError("CENTRAL_API_URL kræver https (http kun til localhost)")
+    if d.username or d.password or d.query or d.fragment:
+        raise ValueError("CENTRAL_API_URL må ikke indeholde login, query eller fragment (brug CENTRAL_API_TOKEN)")
