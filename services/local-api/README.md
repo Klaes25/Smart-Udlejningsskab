@@ -1,6 +1,6 @@
 # Raspberry Pi og MQTT
 
-Pi-tjenesten (#15) abonnerer på de aftalte MQTT-topics, validerer beskederne og gemmer dem i lokal SQLite. Et læsende FastAPI-API viser hændelser og seneste tilstand. Udbakken til videresendelse er lavet, men selve afsendelsen til central API afventer aftale med den webansvarlige. Låsekommandoer er ikke lavet. Brokeropsætningen med login, ACL og TLS er beskrevet i [infra/raspberry-pi](../../infra/raspberry-pi/README.md#mosquitto-login-acl-og-tls).
+Pi-tjenesten (#15) abonnerer på de aftalte MQTT-topics, validerer beskederne og gemmer dem i lokal SQLite. Et læsende FastAPI-API viser hændelser og seneste tilstand. Udbakken sender hændelser videre til central API over HTTPS, når `CENTRAL_API_URL` er sat. Endpoint, token og svarformat er et forslag, der afventer aftale med den webansvarlige. Låsekommandoer er ikke lavet. Brokeropsætningen med login, ACL og TLS er beskrevet i [infra/raspberry-pi](../../infra/raspberry-pi/README.md#mosquitto-login-acl-og-tls).
 
 ## Start
 
@@ -21,6 +21,10 @@ API'et har ingen login. Bind det derfor kun til `127.0.0.1`. Det må ikke ekspon
 | `SKAB` | `skab1` | Bruges i topic `udlaansskab/<skab>/…`. |
 | `LOCAL_API_DB` | `data/local_api.db` | SQLite-fil. Ignoreres af Git. |
 | `LOCAL_API_MQTT` | `1` | `0` starter API'et uden MQTT (test). |
+| `CENTRAL_API_URL` | – | Adresse hændelserne sendes til. Tom = ingen afsendelse, hændelserne venter i udbakken. Kræver `https://` (`http://` kun til localhost) og må ikke indeholde login eller query. |
+| `CENTRAL_API_TOKEN` | – | Bearer-token til central API. Kræves sammen med `CENTRAL_API_URL`. Commit aldrig værdien. |
+| `CENTRAL_API_CA_CERT` | – | Valgfrit CA-certifikat, hvis serveren ikke bruger et offentligt certifikat. |
+| `VIDERESEND_INTERVAL` | `5` | Sekunder mellem forsøg på at tømme udbakken. |
 
 ## MQTT
 
@@ -55,11 +59,48 @@ Alle gemte hændelser får et fast `uuid` og står som ventende i udbakken (`loc
 
 `/health` viser `udbakke` med antal ventende, sendte, afviste og med fejl, plus tidspunktet for den ældste ventende hændelse.
 
-`Videresender` tager en `send`-funktion, der får en liste af beskeder og returnerer en kvittering. Ingen afsender er sat op endnu, så hændelserne samler sig i udbakken. Formatforslag til den webansvarlige:
+`/health` viser også `videresendelse`, som er `true`, når afsenderen kører.
+
+### Afsender til central API
+
+`local_api/afsender.py` sender op til 50 hændelser ad gangen. Formatforslag til den webansvarlige:
+
+```http
+POST <CENTRAL_API_URL>
+Authorization: Bearer <CENTRAL_API_TOKEN>
+Content-Type: application/json
+
+{"skab": "skab1", "haendelser": [
+  {"haendelse_uuid": "…", "skab": "skab1", "emne": "laage/status", "data": {"lukket": true}, "modtaget_utc": "2026-11-26T12:00:00+00:00"}
+]}
+```
+
+Forventet svar `200`:
 
 ```json
-{"haendelse_uuid": "…", "skab": "skab1", "emne": "laage/status", "data": {"lukket": true}, "modtaget_utc": "2026-11-26T12:00:00+00:00"}
+{"modtaget": ["<uuid>"], "afvist": [{"haendelse_uuid": "<uuid>", "aarsag": "Ukendt skab"}]}
 ```
+
+| Svar | Udbakken |
+| --- | --- |
+| `200` med uuid i `modtaget` | Sendt |
+| `200` med uuid i `afvist` | Afvist permanent med årsagen |
+| `200` uden at nævne en hændelse | Prøves igen |
+| Netværksfejl, timeout, omdirigering, `4xx`, `5xx`, ikke-JSON, forkert format eller svar over 256 KB | Hele portionen prøves igen. Intet markeres afvist |
+
+Afsenderen følger ikke omdirigeringer, så tokenet ikke sendes til en anden adresse. TLS-certifikatet verificeres altid. Tokenet skrives ikke i logs eller i `sidste_fejl`. Et forkert token (`401`) giver fejl i loggen og en voksende udbakke, men ingen tabte hændelser.
+
+### Falsk modtager
+
+`tools/falsk_modtager.py` efterligner central API til test. Den kører kun på loopback og må kun bruges med testdata.
+
+```bash
+FALSK_TOKEN=test-token .venv/bin/uvicorn tools.falsk_modtager:app --host 127.0.0.1 --port 9000
+CENTRAL_API_URL=http://127.0.0.1:9000/api/pi/haendelser CENTRAL_API_TOKEN=test-token \
+  .venv/bin/uvicorn local_api.app:app --host 127.0.0.1 --port 8000
+```
+
+Skift tilstand med `curl -X POST 127.0.0.1:9000/test/tilstand -H 'content-type: application/json' -d '{"tilstand":"nede"}'`. Tilstandene er `ok`, `nede` (503), `afvis_kamera` og `tavs` (200 uden kvittering). `GET /test/status` viser modtagne hændelser og antal dubletter.
 
 Modtageren skal fjerne dubletter på `haendelse_uuid`, fordi en hændelse kan blive sendt igen, hvis kvitteringen går tabt. Kun observationer fra de topics, tjenesten lytter på, kan videresendes. Udbakken kan aldrig indeholde en låsekommando.
 
@@ -73,6 +114,8 @@ Modtageren skal fjerne dubletter på `haendelse_uuid`, fordi en hændelse kan bl
 Testresultat 25-11-2026, kun med testdata og uden hardware. 28 unit- og API-tests bestod. Ende-til-ende-prøve på en udviklingsmaskine med lokal Mosquitto og beskeder fra `mosquitto_pub` i kameratjenestens format: hændelser blev gemt, en QoS 1-dublet og en gentaget retained status blev ikke gemt igen, ugyldig JSON blev afvist, `laas/kommando` blev ignoreret, og `backend/forbindelse` skiftede fra `online` til `offline` ved stop.
 
 Samme dag på en test-Pi (Raspberry Pi, Ubuntu 26.04, aarch64, Python 3.14) mod dens lokale Mosquitto med `SKAB=testskab` og beskeder fra `mosquitto_pub`: installation via `requirements.txt` lykkedes, og `/health` viste 6 modtaget, 3 gemt, 2 dubletter og 1 afvist. Ikke afprøvet endnu: projektets Raspberry Pi 3, Arduino/ESP32 og den rigtige kameratjeneste.
+
+Testresultat 27-11-2026 for afsenderen, kun med testdata og uden hardware. 78 tests bestod, heraf 36 nye for afsender, kvittering, konfiguration og ende til ende mod den falske modtager i processen. Ende-til-ende-prøve på en udviklingsmaskine med midlertidig Mosquitto, Pi-tjenesten og den falske modtager som separate processer over HTTP på loopback: to hændelser fra `mosquitto_pub` blev sendt og kvitteret. Med modtageren i tilstand `nede` blev en ny hændelse liggende med `HTTP 503` og ét forsøg. Efter skift til `ok` blev den sendt ved næste forsøg 5 sekunder senere. Alle tre hændelser kom frem med samme uuid og måletid som i SQLite og uden dubletter. Tokenet optrådte ikke i nogen log. Ikke afprøvet endnu: test-Pi'en, HTTPS mod en rigtig server og Kalles central API, som ikke findes endnu.
 
 | Forbindelse | Pi-tjenestens ansvar | Aftales med |
 | --- | --- | --- |
