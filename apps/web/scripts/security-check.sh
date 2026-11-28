@@ -62,6 +62,7 @@ try {
 } finally { await db.end(); }
 JS
 psql_test skab_upgrade < drizzle/0002_user_administration.sql
+psql_test skab_upgrade < drizzle/0003_pi_observations.sql
 test "$(docker exec "$pg" psql -XAtq -U skab_owner -d skab_upgrade -c 'select count(*) from loans join users on users.id=loans.user_id where users.active')" = 1
 test -f "$build/.next/BUILD_ID"
 "${runner[@]}" -v "$build/.next:/work/.next:ro" -e DATABASE_URL="${TEST_APP_URL%/*}/skab_upgrade" \

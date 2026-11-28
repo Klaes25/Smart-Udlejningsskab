@@ -35,3 +35,8 @@ export const newBorrowerInput = userInput.extend({
 });
 
 export const userSearch = z.string().trim().max(254).optional().catch(undefined);
+
+export const cabinetTokenInput = z.strictObject({
+  slug: z.string().regex(/^[a-z0-9_]{1,32}$/, "Skabsnavnet må kun have a-z, 0-9 og _ (højst 32 tegn)."),
+  name: z.string().trim().min(1).max(120).optional(),
+});

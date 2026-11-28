@@ -1,35 +1,14 @@
 import { authConfig, getAuth } from "../../../../lib/auth";
 import { acceptOrigin } from "../../../../lib/access";
+import { boundedBody, isJsonRequest, parseJson } from "../../../../lib/body";
 import { loginInput } from "../../../../lib/validation";
 
 const privateHeaders = { "Cache-Control": "private, no-store" };
 const empty = (status: number) => new Response(null, { status, headers: privateHeaders });
 
-async function boundedBody(request: Request, limit: number) {
-  if (Number(request.headers.get("content-length")) > limit) return null;
-  const bytes = new Uint8Array(limit);
-  const reader = request.body?.getReader();
-  if (!reader) return bytes.subarray(0, 0);
-  let size = 0;
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) return bytes.subarray(0, size);
-      if (size + value.length > limit) {
-        void reader.cancel().catch(() => {});
-        return null;
-      }
-      bytes.set(value, size);
-      size += value.length;
-    }
-  } finally {
-    reader.releaseLock();
-  }
-}
-
 function loginBody(bytes: Uint8Array): string | null {
   try {
-    const parsed = loginInput.strict().safeParse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
+    const parsed = loginInput.strict().safeParse(parseJson(bytes));
     return parsed.success ? JSON.stringify(parsed.data) : null;
   } catch {
     return null;
@@ -43,7 +22,7 @@ export async function POST(request: Request) {
   try {
     const { baseURL } = authConfig();
     if (!acceptOrigin(request.headers.get("origin"), baseURL)) return empty(403);
-    if (login && request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") return empty(400);
+    if (login && !isJsonRequest(request)) return empty(400);
     const bytes = await boundedBody(request, login ? 4096 : 0);
     if (!bytes) return empty(400);
     const body = login ? loginBody(bytes) : null;

@@ -1,6 +1,6 @@
 # Raspberry Pi og MQTT
 
-Pi-tjenesten (#15) abonnerer på de aftalte MQTT-topics, validerer beskederne og gemmer dem i lokal SQLite. Et læsende FastAPI-API viser hændelser og seneste tilstand. Udbakken sender hændelser videre til central API over HTTPS, når `CENTRAL_API_URL` er sat. Endpoint, token og svarformat er et forslag, der afventer aftale med den webansvarlige. Låsekommandoer er ikke lavet. Brokeropsætningen med login, ACL og TLS er beskrevet i [infra/raspberry-pi](../../infra/raspberry-pi/README.md#mosquitto-login-acl-og-tls).
+Pi-tjenesten (#15) abonnerer på de aftalte MQTT-topics, validerer beskederne og gemmer dem i lokal SQLite. Et læsende FastAPI-API viser hændelser og seneste tilstand. Udbakken sender hændelser videre til central API over HTTPS, når `CENTRAL_API_URL` er sat. Webappen modtager dem på `POST /api/pi/haendelser` ([modtageren](#modtager-i-webappen)). Adressen i Azure og port 443 afventer aftale med den Azure-ansvarlige. Låsekommandoer er ikke lavet. Brokeropsætningen med login, ACL og TLS er beskrevet i [infra/raspberry-pi](../../infra/raspberry-pi/README.md#mosquitto-login-acl-og-tls).
 
 ## Start
 
@@ -63,7 +63,7 @@ Alle gemte hændelser får et fast `uuid` og står som ventende i udbakken (`loc
 
 ### Afsender til central API
 
-`local_api/afsender.py` sender op til 50 hændelser ad gangen. Formatforslag til den webansvarlige:
+`local_api/afsender.py` sender op til 50 hændelser ad gangen i dette format, som webappen modtager:
 
 ```http
 POST <CENTRAL_API_URL>
@@ -102,7 +102,41 @@ CENTRAL_API_URL=http://127.0.0.1:9000/api/pi/haendelser CENTRAL_API_TOKEN=test-t
 
 Skift tilstand med `curl -X POST 127.0.0.1:9000/test/tilstand -H 'content-type: application/json' -d '{"tilstand":"nede"}'`. Tilstandene er `ok`, `nede` (503), `afvis_kamera` og `tavs` (200 uden kvittering). `GET /test/status` viser modtagne hændelser og antal dubletter.
 
-Modtageren skal fjerne dubletter på `haendelse_uuid`, fordi en hændelse kan blive sendt igen, hvis kvitteringen går tabt. Kun observationer fra de topics, tjenesten lytter på, kan videresendes. Udbakken kan aldrig indeholde en låsekommando.
+Modtageren skal fjerne dubletter på `haendelse_uuid`, fordi en hændelse kan blive sendt igen, hvis kvitteringen går tabt. Den falske modtager validerer ikke indholdet. Brug [webappens modtager](#modtager-i-webappen) til at afprøve validering og afvisninger. Kun observationer fra de topics, tjenesten lytter på, kan videresendes. Udbakken kan aldrig indeholde en låsekommando.
+
+### Modtager i webappen
+
+`apps/web/app/api/pi/haendelser/route.ts` og `apps/web/lib/pi-ingest.ts` tager imod portionerne og gemmer dem i PostgreSQL-tabellen `cabinet_observations`. Hvert skab har sit eget token. Webappen gemmer kun tokenets SHA-256, og tokenet afgør, hvilket skab hændelserne tilhører. Udsted tokenet med ejerforbindelsen:
+
+```bash
+# Udviklingsmiljø (Compose). Tokenet vises én gang og skal sættes som CENTRAL_API_TOKEN på Pi'en.
+docker compose run --rm ops cabinet-token skab1 "Skab 1"
+# Et nyt token til samme skab gør det gamle ugyldigt. Spær uden at udstede et nyt:
+docker compose run --rm ops cabinet-revoke skab1
+```
+
+Gem tokenet i Pi'ens miljøfil, ikke i Git, shell-historik eller chat.
+
+| Svar | Hvornår |
+| --- | --- |
+| `200` | Portionen er behandlet. Gyldige hændelser står i `modtaget`, også hvis de allerede var gemt. Ugyldige står i `afvist` med årsag. |
+| `401` | Manglende, ukendt eller spærret token |
+| `403` | `skab` i portionen er ikke tokenets skab |
+| `400` / `413` / `415` | Ugyldig JSON, forkert ydre format, 0 eller over 50 hændelser, krop over 384 KB eller forkert `Content-Type` |
+| `503` | Databasen kan ikke nås |
+
+Kun `200` ændrer udbakken. Alle andre svar får Pi'en til at prøve igen senere uden at tabe hændelser.
+
+| Afvisningsårsag | Betydning |
+| --- | --- |
+| `Ugyldigt format` | Manglende felt, ukendt emne (fx `laas/kommando`), uuid med store bogstaver eller ugyldigt tidspunkt |
+| `Forkert skab` | Hændelsens `skab` er ikke tokenets skab |
+| `Ugyldige data for emnet` | `data` matcher ikke [MQTT-aftalen](../../docs/MQTT.md) for emnet |
+| `Data er for store` | `data` fylder over 4 KB |
+| `Tidspunktet ligger i fremtiden` | `modtaget_utc` er mere end 5 minutter foran serverens ur |
+| `Hændelses-id er brugt af et andet skab` | Samme uuid er allerede gemt for et andet skab |
+
+Måletiden gemmes med Pi'ens mikrosekunder. `cabinets.last_observed_at` flyttes kun frem, så en sent leveret hændelse ikke ser nyere ud end den er. Webappens host-kontrol afviser forespørgsler, hvis `Host` ikke matcher `BETTER_AUTH_URL`. `CENTRAL_API_URL` skal derfor bruge samme værtsnavn.
 
 ## Test
 
@@ -118,6 +152,8 @@ Samme dag på en test-Pi (Raspberry Pi, Ubuntu 26.04, aarch64, Python 3.14) mod 
 Testresultat 27-11-2026 for afsenderen, kun med testdata og uden hardware. 78 tests bestod, heraf 36 nye for afsender, kvittering, konfiguration og ende til ende mod den falske modtager i processen. Ende-til-ende-prøve på en udviklingsmaskine med midlertidig Mosquitto, Pi-tjenesten og den falske modtager som separate processer over HTTP på loopback: to hændelser fra `mosquitto_pub` blev sendt og kvitteret. Med modtageren i tilstand `nede` blev en ny hændelse liggende med `HTTP 503` og ét forsøg. Efter skift til `ok` blev den sendt ved næste forsøg 5 sekunder senere. Alle tre hændelser kom frem med samme uuid og måletid som i SQLite og uden dubletter. Tokenet optrådte ikke i nogen log. Ikke afprøvet endnu: HTTPS mod en rigtig server og Kalles central API, som ikke findes endnu.
 
 Samme dag på test-Pi'en (Raspberry Pi, Ubuntu 26.04, aarch64, Python 3.14) med testdata, Pi'ens egen Mosquitto, `SKAB=testskab` og den falske modtager på loopback: 78 tests bestod. Hændelser fra `mosquitto_pub` blev sendt og kvitteret. Med modtageren i tilstand `nede` blev en hændelse liggende og blev sendt ved næste forsøg efter skift til `ok`. I tilstand `afvis_kamera` blev kun kamerahændelsen markeret som afvist med årsag. Forkert token gav `401`. Alle modtagne hændelser kom frem med samme uuid og måletid som i SQLite og uden dubletter, og tokenet optrådte ikke i nogen log. En gammel retained `laas/status` på brokeren blev modtaget og videresendt som forventet. Ikke afprøvet: HTTPS, Pi-tjenesten under systemd og projektets Raspberry Pi 3.
+
+Testresultat 28-11-2026 for afsenderen mod webappens modtager, kun med testdata og uden hardware. På en udviklingsmaskine kørte webappen (`next dev`) mod en midlertidig PostgreSQL 17-container på loopback med runtime-rollen, Pi-tjenesten med `SKAB=testskab` og en midlertidig Mosquitto som separate processer over HTTP på loopback. Tokenet blev udstedt med `ops cabinet-token`. Fire hændelser fra `mosquitto_pub` (låge to gange, `arduino/forbindelse` og `kamera/resultat`) blev sendt og kvitteret og stod i PostgreSQL med samme uuid som i SQLite. Med databasen sat på pause fik en ny hændelse `HTTP 503` og blev liggende. Efter genstart blev den sendt ved næste forsøg med samme uuid og måletid ned til mikrosekunder. Fem hændelser gav fem rækker uden dubletter. Uden token og med forkert token gav `401`, forkert `Host` gav `400`, et andet skab i portionen gav `403`, og en `laas/kommando` blev afvist med `Ugyldigt format` og ikke gemt. Tokenet optrådte ikke i webappens eller Pi-tjenestens log. Ikke afprøvet: HTTPS, Azure, test-Pi'en mod webappen og projektets Raspberry Pi 3.
 
 | Forbindelse | Pi-tjenestens ansvar | Aftales med |
 | --- | --- | --- |

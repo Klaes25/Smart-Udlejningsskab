@@ -2,11 +2,12 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { connectDatabase } from "../db/client";
-import { account, equipment, event, loan, session, user } from "../db/schema";
+import { account, cabinet, cabinetObservation, equipment, event, loan, session, user } from "../db/schema";
 import { createAuth } from "../lib/auth";
-import { changeEquipment, dashboardMetrics, findEquipment, listEquipment, listEvents, listLoans, listUsers, readData } from "../lib/data";
+import { changeEquipment, dashboardMetrics, findEquipment, listCabinets, listEquipment, listEvents, listLoans, listUsers, readData } from "../lib/data";
+import { findCabinetByToken, receiveObservations } from "../lib/pi-ingest";
 import { changeUser } from "../lib/users";
-import { createFirstAdmin } from "../scripts/ops";
+import { createFirstAdmin, issueCabinetToken, revokeCabinetToken } from "../scripts/ops";
 
 const ownerUrl = process.env.TEST_OWNER_URL;
 const appUrl = process.env.TEST_APP_URL;
@@ -242,6 +243,59 @@ describe.skipIf(!ownerUrl || !appUrl)("isoleret PostgreSQL 17 med migreret tom d
     expect((await listUsers(runtime!.db)).filter(member => member.role === "admin" && member.active)).toHaveLength(1);
     const inactive = results[0].status === "fulfilled" ? actor : second;
     await expect(changeEquipment(runtime!.db, inactive, { kind: "create", input })).rejects.toThrow("Administratoradgang");
+  });
+
+  it("modtager Pi-observationer idempotent, bundet til tokenets skab og med afgrænsede rettigheder", async () => {
+    const token = await issueCabinetToken(owner!.db, { slug: "testskab", name: "Testskab" });
+    const otherToken = await issueCabinetToken(owner!.db, { slug: "andetskab" });
+    const testskab = await findCabinetByToken(runtime!.db, token);
+    const andetskab = await findCabinetByToken(runtime!.db, otherToken);
+    expect(testskab?.slug).toBe("testskab");
+    expect(await findCabinetByToken(runtime!.db, "x".repeat(43))).toBeNull();
+    const ids = [randomUUID(), randomUUID(), randomUUID()];
+    const observation = (id: string, modtaget_utc: string, data: object = { lukket: true }) =>
+      ({ haendelse_uuid: id, skab: "testskab", emne: "laage/status", data, modtaget_utc });
+    const batch = { skab: "testskab", haendelser: [
+      observation(ids[0], "2026-11-28T10:00:00+00:00"), observation(ids[1], "2026-11-28T11:05:00.123456+01:00"),
+      observation(ids[2], "2026-11-28T10:06:00+00:00", { lukket: "ja" }),
+    ] };
+    const now = new Date("2026-11-28T12:00:00Z");
+    const expected = { kind: "ok", receipt: { modtaget: [ids[0], ids[1]], afvist: [{ haendelse_uuid: ids[2], aarsag: "Ugyldige data for emnet" }] } };
+    expect(await receiveObservations(runtime!.db, testskab!, batch, now)).toEqual(expected);
+    // Gensendelse efter tabt kvittering kvitteres igen uden dubletter.
+    expect(await receiveObservations(runtime!.db, testskab!, batch, now)).toEqual(expected);
+    const rows = await owner!.db.select().from(cabinetObservation).orderBy(cabinetObservation.observedAt);
+    expect(rows.map((row) => [row.id, row.cabinetId, row.topic, row.data])).toEqual([
+      [ids[0], testskab!.id, "laage/status", { lukket: true }], [ids[1], testskab!.id, "laage/status", { lukket: true }],
+    ]);
+    const [precise] = await owner!.db.execute<{ at: string }>(
+      sql`select to_char(observed_at at time zone 'UTC', 'HH24:MI:SS.US') as at from cabinet_observations where id = ${ids[1]}`);
+    expect(precise.at).toBe("10:05:00.123456");
+    const [seen] = await owner!.db.select({ at: cabinet.lastObservedAt }).from(cabinet).where(eq(cabinet.id, testskab!.id));
+    expect(seen.at?.toISOString()).toBe("2026-11-28T10:05:00.123Z");
+    // En ældre hændelse, der sendes sent, flytter ikke seneste observation tilbage.
+    await receiveObservations(runtime!.db, testskab!, { skab: "testskab", haendelser: [observation(randomUUID(), "2026-11-28T09:00:00Z")] }, now);
+    const [still] = await owner!.db.select({ at: cabinet.lastObservedAt }).from(cabinet).where(eq(cabinet.id, testskab!.id));
+    expect(still.at?.toISOString()).toBe("2026-11-28T10:05:00.123Z");
+    // Et andet skab kan hverken overskrive eller få kvittering for testskabets hændelse.
+    expect(await receiveObservations(runtime!.db, andetskab!, { skab: "andetskab", haendelser: [{ ...observation(ids[0], "2026-11-28T11:00:00Z"), skab: "andetskab" }] }, now))
+      .toEqual({ kind: "ok", receipt: { modtaget: [], afvist: [{ haendelse_uuid: ids[0], aarsag: "Hændelses-id er brugt af et andet skab" }] } });
+    expect(await receiveObservations(runtime!.db, andetskab!, batch, now)).toEqual({ kind: "wrong-cabinet" });
+    // Runtime-rollen kan hverken ændre tokens, skabsnavne eller gemte observationer.
+    await expect(runtime!.db.update(cabinet).set({ ingestTokenHash: null }).where(eq(cabinet.id, testskab!.id))).rejects.toThrow();
+    await expect(runtime!.db.update(cabinet).set({ slug: "andetskab2" }).where(eq(cabinet.id, testskab!.id))).rejects.toThrow();
+    await expect(runtime!.db.update(cabinetObservation).set({ data: {} }).where(eq(cabinetObservation.id, ids[0]))).rejects.toThrow();
+    await expect(runtime!.db.delete(cabinetObservation).where(eq(cabinetObservation.id, ids[0]))).rejects.toThrow();
+    expect(Object.keys((await listCabinets(runtime!.db))[0])).not.toContain("ingestTokenHash");
+    // Et nyt token erstatter det gamle, og spærring virker med det samme.
+    const rotated = await issueCabinetToken(owner!.db, { slug: "testskab" });
+    expect(await findCabinetByToken(runtime!.db, token)).toBeNull();
+    expect((await findCabinetByToken(runtime!.db, rotated))?.id).toBe(testskab!.id);
+    expect((await owner!.db.select({ name: cabinet.name }).from(cabinet).where(eq(cabinet.id, testskab!.id)))[0].name).toBe("Testskab");
+    await revokeCabinetToken(owner!.db, { slug: "testskab" });
+    expect(await findCabinetByToken(runtime!.db, rotated)).toBeNull();
+    await expect(revokeCabinetToken(owner!.db, { slug: "findesikke" })).rejects.toThrow("findes ikke");
+    await expect(issueCabinetToken(owner!.db, { slug: "Skab 1" })).rejects.toThrow();
   });
 
 });
