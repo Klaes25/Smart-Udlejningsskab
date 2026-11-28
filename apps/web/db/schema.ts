@@ -1,11 +1,14 @@
 import { sql } from "drizzle-orm";
-import { boolean, check, index, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid, varchar } from "drizzle-orm/pg-core";
+import { boolean, check, index, jsonb, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid, varchar } from "drizzle-orm/pg-core";
 
 const instant = (name: string) => timestamp(name, { withTimezone: true });
 export const roles = pgEnum("user_role", ["borrower", "admin"]);
 export const equipmentStatuses = pgEnum("equipment_status", ["available", "maintenance", "archived"]);
 export const loanStatuses = pgEnum("loan_status", ["active", "returned"]);
 export const cabinetStatuses = pgEnum("cabinet_status", ["unknown", "in_service", "out_of_service"]);
+// Emner fra Pi-tjenesten, som må videresendes (services/local-api/local_api/beskeder.py).
+export const observationTopics = pgEnum("observation_topic", ["kamera/resultat", "laage/status", "laas/status",
+  "arduino/forbindelse", "pi/forbindelse"]);
 export const eventTypes = pgEnum("event_type", ["equipment_created", "equipment_updated", "equipment_archived", "loan_created", "loan_returned",
   "user_created", "user_updated", "user_activated", "user_deactivated"]);
 
@@ -110,4 +113,24 @@ export const cabinet = pgTable("cabinets", {
   description: varchar({ length: 2000 }).notNull().default(""),
   status: cabinetStatuses().notNull().default("unknown"),
   lastObservedAt: instant("last_observed_at"),
-});
+  // Skabsnavnet i MQTT-topics, fx skab1. Null betyder, at skabet ikke kan sende observationer.
+  slug: varchar({ length: 32 }).unique(),
+  // SHA-256 af Pi'ens bearer-token. Selve tokenet gemmes aldrig.
+  ingestTokenHash: varchar("ingest_token_hash", { length: 64 }).unique(),
+}, (t) => [
+  check("cabinets_slug_format", sql`${t.slug} is null or ${t.slug} ~ '^[a-z0-9_]{1,32}$'`),
+  check("cabinets_token_hash_format", sql`${t.ingestTokenHash} is null or ${t.ingestTokenHash} ~ '^[0-9a-f]{64}$'`),
+  check("cabinets_token_requires_slug", sql`${t.ingestTokenHash} is null or ${t.slug} is not null`),
+]);
+
+export const cabinetObservation = pgTable("cabinet_observations", {
+  // Pi'ens haendelse_uuid. Primærnøglen fjerner dubletter ved gensendelse.
+  id: uuid().primaryKey(),
+  cabinetId: uuid("cabinet_id").notNull().references(() => cabinet.id),
+  topic: observationTopics().notNull(),
+  data: jsonb().notNull(),
+  observedAt: instant("observed_at").notNull(),
+  receivedAt: instant("received_at").notNull().defaultNow(),
+}, (t) => [
+  index("cabinet_observations_cabinet_time_idx").on(t.cabinetId, t.observedAt),
+]);

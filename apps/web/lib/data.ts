@@ -88,7 +88,9 @@ export async function findUser(db: Database, id: string) {
 }
 
 export function listCabinets(db: Database) {
-  return db.select().from(cabinet).orderBy(asc(cabinet.name), asc(cabinet.id)).limit(250);
+  return db.select({
+    id: cabinet.id, name: cabinet.name, description: cabinet.description, status: cabinet.status, lastObservedAt: cabinet.lastObservedAt,
+  }).from(cabinet).orderBy(asc(cabinet.name), asc(cabinet.id)).limit(250);
 }
 
 export type EquipmentRow = Awaited<ReturnType<typeof listEquipment>>[number];
