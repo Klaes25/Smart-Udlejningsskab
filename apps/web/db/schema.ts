@@ -134,3 +134,41 @@ export const cabinetObservation = pgTable("cabinet_observations", {
 }, (t) => [
   index("cabinet_observations_cabinet_time_idx").on(t.cabinetId, t.observedAt),
 ]);
+
+export const rfidJobState = pgEnum("rfid_job_state", ["pending", "linked", "rejected", "cancelled", "expired"]);
+export const rfidTagState = pgEnum("rfid_tag_state", ["active", "quarantined", "revoked"]);
+
+export const rfidStation = pgTable("rfid_stations", {
+  id: varchar({ length: 32 }).primaryKey(),
+  tokenHash: varchar("token_hash", { length: 64 }).unique(),
+});
+
+export const rfidJob = pgTable("rfid_jobs", {
+  id: uuid().primaryKey().defaultRandom(),
+  stationId: varchar("station_id", { length: 32 }).notNull().references(() => rfidStation.id),
+  userId: uuid("user_id").notNull().references(() => user.id),
+  adminId: uuid("admin_id").references(() => user.id, { onDelete: "set null" }),
+  state: rfidJobState().notNull().default("pending"),
+  createdAt: instant("created_at").notNull().defaultNow(),
+  expiresAt: instant("expires_at").notNull(),
+}, (t) => [
+  uniqueIndex("rfid_one_pending_per_station").on(t.stationId).where(sql`${t.state} = 'pending'`),
+  check("rfid_job_window", sql`${t.expiresAt} > ${t.createdAt} AND ${t.expiresAt} <= ${t.createdAt} + interval '60 seconds'`),
+]);
+
+export const rfidTag = pgTable("rfid_tags", {
+  id: uuid().primaryKey().defaultRandom(),
+  digest: varchar({ length: 64 }).notNull().unique(),
+  userId: uuid("user_id").notNull().references(() => user.id),
+  state: rfidTagState().notNull().default("active"),
+  createdAt: instant("created_at").notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex("rfid_one_current_tag_per_user").on(t.userId).where(sql`${t.state} <> 'revoked'`),
+]);
+
+export const rfidReceipt = pgTable("rfid_receipts", {
+  scanId: varchar("scan_id", { length: 32 }).primaryKey(),
+  jobId: uuid("job_id").notNull().unique().references(() => rfidJob.id),
+  uidDigest: varchar("uid_digest", { length: 64 }).notNull(),
+  status: varchar({ length: 3 }).$type<"200" | "409" | "410">().notNull(),
+}, (t) => [check("rfid_receipt_status", sql`${t.status} in ('200', '409', '410')`)]);

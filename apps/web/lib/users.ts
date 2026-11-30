@@ -1,6 +1,6 @@
 import { hashPassword } from "better-auth/crypto";
 import { and, eq, ne, sql } from "drizzle-orm";
-import { event, session, user } from "../db/schema.ts";
+import { event, rfidJob, session, user } from "../db/schema.ts";
 import type { Database } from "../db/client.ts";
 import { AccessDenied, authorizeAdmin, type Actor } from "./access.ts";
 import { idInput, newBorrowerInput, userInput } from "./validation.ts";
@@ -67,7 +67,11 @@ export async function changeUser(db: Database, actor: Actor | null, change: User
       }
 
       await tx.update(user).set({ active, updatedAt: new Date() }).where(eq(user.id, id));
-      if (!active) await tx.delete(session).where(eq(session.userId, id));
+      if (!active) {
+        await tx.delete(session).where(eq(session.userId, id));
+        await tx.update(rfidJob).set({ state: "cancelled" })
+          .where(and(eq(rfidJob.state, "pending"), sql`(${rfidJob.userId} = ${id} or ${rfidJob.adminId} = ${id})`));
+      }
       await tx.insert(event).values({
         type: active ? "user_activated" : "user_deactivated",
         description: active ? "Brugerkonto aktiveret" : "Brugerkonto deaktiveret",

@@ -38,3 +38,12 @@ Modellen bruger STRIDE til at vurdere spoofing (S), manipulation (T), benægtels
 | Fremtid · G4–G6 | D/T. Strøm- eller netværksnedbrud, gamle køelementer eller fejltilstand medfører uønsket oplåsning eller manglende nødadgang. | Middel | Høj | Ingen automatisk oplåsning ved kommunikationsfejl. Afprøv sikker tilstand og fysisk nødadgang. |
 
 Inden hardware tilsluttes, skal gruppen fastlægge ansvar og test for hver kritisk grænse og gennemgå modellen ved ændringer i adgang, transport og låsestyring.
+
+## RFID-registreringsstation
+
+Tillidsgrænsen mellem ESP32 og webappen bruger HTTPS og en særskilt
+stationsidentitet. Kopierede UID'er kan repræsentere samme brik. Et kort job
+bundet til station og låner, en permanent brikhistorik og atomiske kvitteringer
+afgrænser fejltildeling og gentagne scanninger. Tokenet skal kunne roteres ved
+fysisk kompromittering af ESP32. Udrulning kræver afprøvning af certifikat,
+netværk og den fysiske station. [API-kontrakt](RFID_API.md)

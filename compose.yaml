@@ -33,6 +33,7 @@ services:
       DATABASE_URL: postgres://skab_app:${SKAB_DB_PASSWORD:?}@db:5432/skab
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Angiv Better Auth-secret i .env}
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://127.0.0.1:3000}
+      RFID_UID_SECRET: ${RFID_UID_SECRET:-}
     depends_on:
       db:
         condition: service_healthy

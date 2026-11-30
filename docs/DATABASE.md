@@ -55,3 +55,12 @@ Bevar rettigheder i både dump og gendannelse. Den friske Compose-instans oprett
 ## Isolerede databasetests
 
 Kør en særskilt Compose-instans eller PostgreSQL 17-testserver med migrationshistorik og tomme domænetabeller. Ved lokal Vitest kan en midlertidig Compose-overstyring publicere databaseporten på IPv4-loopback i den isolerede instans. Eksportér `TEST_OWNER_URL` og `TEST_APP_URL` til den instans og kør `npm test` fra `apps/web`. Testen afviser en database med eksisterende bruger-, beholdnings- eller hændelsesdata og skriver egne testposter. Brug altid et særskilt testvolumen.
+
+## RFID-registreringsstation
+
+Migration `0004_rfid_station` tilføjer stationer, registreringsjobs, brikker
+og scan-kvitteringer. Kun ejeren udsteder og spærrer stationstokens.
+Runtime-rollen kan læse stationer, ændre job- og brikstatus og indsætte
+jobs, brikker og kvitteringer med kolonnegrants. Rå UID'er gemmes ikke.
+En unik brikpost bevares ved tilbagekaldelse, og hvert job har højst én
+gemt scan-kvittering. [RFID API](RFID_API.md)

@@ -4,8 +4,10 @@ import { and, eq, sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import { hashPassword } from "better-auth/crypto";
 import { connectDatabase, type Database } from "../db/client.ts";
-import { account, cabinet, user } from "../db/schema.ts";
+import { account, cabinet, rfidJob, rfidStation, user } from "../db/schema.ts";
 import { hashToken } from "../lib/pi-ingest.ts";
+import { stationIdInput, stationTokenHash } from "../lib/rfid-protocol.ts";
+import { lockRfidAccounts } from "../lib/rfid-station.ts";
 import { cabinetTokenInput, newAdminInput } from "../lib/validation.ts";
 
 export async function createFirstAdmin(db: Database, raw: unknown) {
@@ -41,6 +43,30 @@ export async function revokeCabinetToken(db: Database, raw: unknown) {
   if (!revoked.length) throw new Error("Skabet findes ikke");
 }
 
+export async function issueStationToken(db: Database, input: unknown) {
+  const id = stationIdInput.parse(input);
+  const token = randomBytes(32).toString("base64url");
+  const tokenHash = stationTokenHash(token);
+  await db.transaction(async (tx) => {
+    await lockRfidAccounts(tx);
+    await tx.insert(rfidStation).values({ id, tokenHash })
+      .onConflictDoUpdate({ target: rfidStation.id, set: { tokenHash } });
+  });
+  return token;
+}
+
+export async function revokeStationToken(db: Database, input: unknown) {
+  const id = stationIdInput.parse(input);
+  await db.transaction(async (tx) => {
+    await lockRfidAccounts(tx);
+    const [row] = await tx.update(rfidStation).set({ tokenHash: null }).where(eq(rfidStation.id, id))
+      .returning({ id: rfidStation.id });
+    if (!row) throw new Error("Stationen findes ikke");
+    await tx.update(rfidJob).set({ state: "cancelled" })
+      .where(and(eq(rfidJob.stationId, id), eq(rfidJob.state, "pending")));
+  });
+}
+
 async function operate() {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("DATABASE_URL mangler");
@@ -65,6 +91,11 @@ async function operate() {
     } else if (process.argv[2] === "cabinet-revoke") {
       await revokeCabinetToken(db, { slug: process.argv[3] });
       console.log("Skabets token er spærret.");
+    } else if (process.argv[2] === "rfid-station-token") {
+      process.stdout.write(await issueStationToken(db, process.argv[3]) + "\n");
+    } else if (process.argv[2] === "rfid-station-revoke") {
+      await revokeStationToken(db, process.argv[3]);
+      console.log("RFID-stationens token er spærret.");
     } else {
       throw new Error("Ukendt databasekommando");
     }

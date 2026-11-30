@@ -54,3 +54,9 @@ Kør kodegennemgang, npm audit, typecheck, lint, enheds- og relevante integratio
 ## Verifikation af webgrænsen
 
 Webappen knytter scripts til en nonce pr. request. Driften skal bevare den konfigurerede Host og den private cachepolitik. TLS-terminering og en limiter på tværs af instanser afventer en godkendt ingress. Den aktuelle rapport beskriver regressionstests, eksponeringskontrol og nødvendige godkendelser. [Sikkerhedsaudit 22. november](SECURITY_AUDIT_2026-11-22.md)
+
+RFID-registrering kræver administratorrolle og korrekt origin i dashboardet.
+Stationen får et separat, tilbagekaldeligt bearer-token, og backend binder
+jobbet til station og aktiv låner. Brikkens identifikator gemmes som HMAC med en
+separat servernøgle. Transaktionen samler brik, audit og scan-kvittering.
+Oprindelig kvittering bevares ved identisk gensendelse. Se [RFID API](RFID_API.md).

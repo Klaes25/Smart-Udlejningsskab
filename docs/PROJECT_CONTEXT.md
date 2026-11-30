@@ -20,7 +20,7 @@ Iteration 1 byggede de første sider med demonstrationsdata. Den efterfølgende 
 
 Administratoren opretter lånerkonti på `/admin/brugere`, søger på navn og e-mail og åbner en konto for at redigere profil eller ændre status. Dashboardet bruger Better Auths eksisterende e-mail-login. Administratoren genererer adgangskoden i en adgangskodeadministrator og udleverer den fortroligt. Deaktivering kræver bekræftelse, forhindrer nyt login og afslutter eksisterende sessioner. Brugeroprettelse, profilændringer og statusskift logges i samme transaktion som dataændringen. [Sikkerhed](SECURITY.md)
 
-Migration `0002_user_administration` giver eksisterende konti aktivstatus som standard og bevarer deres UUID og relationer. RFID/NFC afventer en senere iteration. En fremtidig briktilknytning kan referere til UUID fra en separat tabel. [Datamodel og migration](DATABASE.md)
+Migration `0002_user_administration` giver eksisterende konti aktivstatus som standard og bevarer deres UUID og relationer. Administrationsområdet kan starte en brikregistrering på den separate ESP32-station. Jobs, brikstatus og kvitteringer gemmes i PostgreSQL, og stationen bruger sin egen tjenesteidentitet. [Datamodel og migration](DATABASE.md)
 
 ## Samarbejde om web, Raspberry Pi og ESP32
 
@@ -124,3 +124,14 @@ Kontroller den 26. november på en udviklingsmaskine med Mosquitto 2.1.2 og kun 
 - Implementér autoriseret, transaktionel udlåns- og returneringslogik. Lås udstyrsrækken, før et lån oprettes, og aftal tilladte statusovergange.
 - Afklar HTTPS-ingress, databaseversioner, image-scanning, pålidelig rate limiting og enhedsidentiteter før drift. Ingen offentlig endpoint er blevet publiceret i denne iteration.
 - Fastlæg datamaster og synkronisering mellem central database og lokal SQLite. Afprøv enhedstelemetri og fysisk sikker adfærd ved strøm- og netværkstab, før låsestyring tilføjes.
+
+## Kontrol af registreringsstationen · 30. november 2026
+
+54 Vitest-tests bestod med isoleret PostgreSQL 17. Migration på tom database
+og opgradering fra Pi-migrationen med en eksisterende administratorkonto
+bestod. Chromium og en simuleret station verificerede oprettelse af låner,
+polling, forkert idempotensnøgle, kvittering ved gensendelse og den endelige
+status i dashboardet. Audit- og apploggen indeholdt ikke den rå test-UID.
+Produktionsbuild, ops-build, lint, Drizzle-kontrol og Compose-validering
+bestod. Prøven kørte over HTTP på loopback. ESP32, RC522, Wi-Fi og en rigtig
+HTTPS-ingress afventer afprøvning.
