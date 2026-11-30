@@ -1,0 +1,21 @@
+{
+	auto_https disable_redirects
+	skip_install_trust
+}
+
+http://:3300 {
+	bind 127.0.0.1
+	redir https://127.0.0.1:8443{uri} 308
+}
+
+https://localhost:8443 {
+	bind 127.0.0.1
+	tls internal
+	redir https://127.0.0.1:8443{uri} 308
+}
+
+https://127.0.0.1:8443 {
+	bind 127.0.0.1
+	tls internal
+	reverse_proxy 127.0.0.1:3301
+}
