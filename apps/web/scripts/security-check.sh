@@ -9,7 +9,7 @@ node_image=smart-udlejningsskab-web:iteration2-check
 pg_image=postgres:17-bookworm
 sandbox=$(mktemp -d /dev/shm/skab-tests.XXXXXXXX)
 trap 'rm -r -- "$sandbox"' EXIT
-cp -r app components db drizzle lib scripts tests proxy.ts next.config.ts package*.json tsconfig.json "$sandbox/"
+cp -r app components db drizzle lib public scripts tests proxy.ts next.config.ts package*.json tsconfig.json "$sandbox/"
 mkdir "$sandbox/node_modules"
 for package in "$web"/node_modules/* "$web/node_modules/.bin"; do
   ln -s "/deps/node_modules/${package##*/}" "$sandbox/node_modules/${package##*/}"

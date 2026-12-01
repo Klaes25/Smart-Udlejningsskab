@@ -8,7 +8,7 @@ Modellen bruger STRIDE til at vurdere spoofing (S), manipulation (T), benægtels
 
 | Grænse | Komponenter og data | Fase |
 | --- | --- | --- |
-| G1 | Browser ↔ Next.js og container på Linux. HTML, session, katalog og private udlåns- og hændelsesdata. | Nu |
+| G1 | Browser ↔ Next.js og container på Linux. HTML, session, katalog og private udlåns- og hændelsesdata. Den installerede PWA og Android-appen (TWA) kører i Chrome og bruger samme grænse. | Nu |
 | G2 | GitHub/npm/imageregistry ↔ arbejdsmappe, build og runtime. Kildekode, afhængigheder og fremtidige credentials. | Nu |
 | G3 | Browser ↔ Better Auth/Next.js ↔ PostgreSQL. Session, rolle, udstyr, ejerskab, persondata og audit. Azure-transport er planlagt. | Nu og fremtid |
 | G4 | Azure ↔ Raspberry Pi og lokal SQLite. Tjenesteidentitet, kommandoer, kø og telemetri. | Fremtid |

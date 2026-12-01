@@ -8,6 +8,7 @@ Læs [projektkonteksten](docs/PROJECT_CONTEXT.md) for status og arbejdsdeling og
 | Mappe | Indhold |
 |---|---|
 | [`apps/web/`](apps/web/) | Webapp og dashboard (Next.js, PostgreSQL 17, Drizzle, Better Auth). Modtager hændelser fra Pi'en på `POST /api/pi/haendelser` |
+| [`apps/android/`](apps/android/README.md) | Android-app (TWA), der åbner webappen. Bygges med Bubblewrap, når webappen har en offentlig HTTPS-adresse |
 | [`services/local-api/`](services/local-api/README.md) | Pi-tjeneste: abonnerer på MQTT, gemmer i SQLite, viser et læsende API og sender hændelser videre til webappen |
 | [`services/arduino-sim/`](services/arduino-sim/README.md) | Simulerer skabets ESP32 på MQTT, så Pi-tjenesterne kan testes uden hardware |
 | [`raspberry_pi/`](raspberry_pi/README.md) | Billedgenkendelse ved aflevering (kamera, ML-model, lokal lagring, MQTT) |

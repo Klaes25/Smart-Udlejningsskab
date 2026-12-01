@@ -118,6 +118,10 @@ Gruppens MQTT-aftale står nu i [MQTT.md](MQTT.md). Mosquitto-opsætningen i [in
 
 Kontroller den 26. november på en udviklingsmaskine med Mosquitto 2.1.2 og kun testdata: local-api bestod 42 tests og simulatoren 17. Brokerscriptet kørte i testtilstand. Anonyme klienter og klienter uden TLS blev afvist. Simulatoren forbandt over TLS med eget login, og local-api gemte forløbet med dubletter frasorteret. Projektets Raspberry Pi 3, ESP32 og den rigtige kameratjeneste er ikke afprøvet.
 
+## PWA og Android-app · 1. december 2026
+
+Webappen har et webmanifest og ikoner, så den kan føjes til startskærmen. Der er ingen service worker, og appen virker ikke offline. [`apps/android/`](../apps/android/README.md) indeholder Bubblewrap-konfigurationen til en Android-app (TWA), der åbner webappen. Konfigurationen er valideret, men der er ikke bygget nogen APK, fordi webappen endnu ikke har en offentlig HTTPS-adresse. Ingen del er afprøvet på en telefon.
+
 ## Åbne beslutninger og næste milepæle
 
 - Aftal kontogendannelse, administrator-MFA, datalagring og godkendt backup-/restore-proces, før persondata lægges ind i et delt miljø.
