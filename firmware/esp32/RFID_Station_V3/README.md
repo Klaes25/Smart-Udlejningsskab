@@ -4,7 +4,7 @@ Denne station består af **den ekstra ESP32 og en RC522-læser**. Administratore
 
 **Der kræves ingen Python-bro eller tændt PC under drift.** USB bruges til upload, strøm og eventuel Serial Monitor til fejlsøgning. Stationen skriver ikke nye UID'er, kortnøgler eller brugerdata på brikken og styrer ikke skabets lås.
 
-Firmware er leveret som kode. I skal selv have backend-endpoints, token, Wi-Fi og TLS-certifikat på plads; der er ikke deployet en Azure-server eller oprettet en database med denne pakke. Se `../docs/RFID_API.md` for API-kontrakten.
+Firmware er leveret som kode. I skal selv have backend-endpoints, token, Wi-Fi og TLS-certifikat på plads; der er ikke deployet en Azure-server eller oprettet en database med denne pakke. Se [API-kontrakten](../../../docs/RFID_API.md).
 
 ## Tilslutninger
 
@@ -25,7 +25,7 @@ Tilslut kun stationens RFID-læser her. Den har ikke relæ, lås, DHT22, magnetk
 
 ## Klargør Arduino IDE
 
-1. Pak ZIP-filen ud, og åbn `RFID_Station_V3.ino` inde i mappen `RFID_Station_V3`.
+1. Åbn `RFID_Station_V3.ino` i mappen `firmware/esp32/RFID_Station_V3`.
 2. Behold `.ino`, `.h` og `.cpp` i samme mappe.
 3. Installér **esp32 by Espressif Systems**, **MFRC522** og **ArduinoJson** i Boards/Library Manager.
 4. Vælg jeres board og USB-port. Den leverede målkonfiguration er `ESP32 Dev Module` / `esp32:esp32:esp32`.
@@ -127,7 +127,7 @@ HTTP har særskilte grænser for TCP-forbindelse, TLS-handshake, I/O og læsning
 
 Automatiserede protokoltests og kompilering er ikke en erstatning for de fysiske radio-, strøm- og forbindelsestests.
 
-De medfølgende portable host-tests ligger i `../tests/station/`. De bygger den samme protokol- og lagerkode som firmwaren; **12 testgrupper med 181 kontroller bestod**. NVS-fejl er simulerede i testen. Kun et ægte `ESP_ERR_NVS_NOT_FOUND` for record-nøglen må starte en tom station; type-/læse-/namespacefejl stopper stationen og tillader ingen efterfølgende overskrivning. Se testmappens README for kommandoer og ArduinoJson-sti.
+De portable host-tests er endnu ikke lagt i repositoryet. Ifølge firmwarens forfatter bygger de den samme protokol- og lagerkode som firmwaren, og **12 testgrupper med 181 kontroller bestod**. NVS-fejl er simulerede i testen. Kun et ægte `ESP_ERR_NVS_NOT_FOUND` for record-nøglen må starte en tom station; type-/læse-/namespacefejl stopper stationen og tillader ingen efterfølgende overskrivning.
 
 ## Interfacekilder
 

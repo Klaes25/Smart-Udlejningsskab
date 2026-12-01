@@ -11,9 +11,9 @@ Læs [projektkonteksten](docs/PROJECT_CONTEXT.md) for status og arbejdsdeling og
 | [`services/local-api/`](services/local-api/README.md) | Pi-tjeneste: abonnerer på MQTT, gemmer i SQLite, viser et læsende API og sender hændelser videre til webappen |
 | [`services/arduino-sim/`](services/arduino-sim/README.md) | Simulerer skabets ESP32 på MQTT, så Pi-tjenesterne kan testes uden hardware |
 | [`raspberry_pi/`](raspberry_pi/README.md) | Billedgenkendelse ved aflevering (kamera, ML-model, lokal lagring, MQTT) |
-| [`SmartLocker_V3/`](SmartLocker_V3/) | ESP32-firmware til skabet: lås, dørsensor, klimasensor, RFID-læser og MQTT |
-| [`RFID_Station_V3/`](RFID_Station_V3/README.md) | ESP32 med RC522, der registrerer nøglebrikker direkte mod backend over HTTPS |
-| [`firmware/esp32/`](firmware/esp32/README.md) | Krav og aftaler for skabets firmware |
+| [`firmware/esp32/`](firmware/esp32/README.md) | ESP32-firmware og krav til den |
+| [`firmware/esp32/SmartLocker_V3/`](firmware/esp32/SmartLocker_V3/) | Skabets firmware: lås, dørsensor, klimasensor, RFID-læser og MQTT |
+| [`firmware/esp32/RFID_Station_V3/`](firmware/esp32/RFID_Station_V3/README.md) | ESP32 med RC522, der registrerer nøglebrikker direkte mod backend over HTTPS |
 | [`infra/`](infra/README.md) | PostgreSQL-rolle til Compose og [opsætning af Raspberry Pi](infra/raspberry-pi/README.md) (Mosquitto, systemd) |
 | [`docs/`](docs/) | [MQTT-aftale](docs/MQTT.md), [database](docs/DATABASE.md), [sikkerhed](docs/SECURITY.md) og [trusselsmodel](docs/THREAT_MODEL.md) |
 
