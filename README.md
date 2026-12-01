@@ -1,8 +1,61 @@
 # Smart-Udlejningsskab
 Intelligent udlejningsskab med appbaseret adgangskontrol, ESP32, Raspberry Pi, MQTT, lokal database og Azure-integration. Udviklet som tværfagligt eksamensprojekt inden for netværksteknologi og indlejrede systemer.
 
+Læs [projektkonteksten](docs/PROJECT_CONTEXT.md) for status og arbejdsdeling og [beslutningsloggen](docs/DECISIONS.md) for arkitekturvalg.
+
 ## Delsystemer
 
 | Mappe | Indhold |
 |---|---|
+| [`apps/web/`](apps/web/) | Webapp og dashboard (Next.js, PostgreSQL 17, Drizzle, Better Auth). Modtager hændelser fra Pi'en på `POST /api/pi/haendelser` |
+| [`services/local-api/`](services/local-api/README.md) | Pi-tjeneste: abonnerer på MQTT, gemmer i SQLite, viser et læsende API og sender hændelser videre til webappen |
+| [`services/arduino-sim/`](services/arduino-sim/README.md) | Simulerer skabets ESP32 på MQTT, så Pi-tjenesterne kan testes uden hardware |
 | [`raspberry_pi/`](raspberry_pi/README.md) | Billedgenkendelse ved aflevering (kamera, ML-model, lokal lagring, MQTT) |
+| [`SmartLocker_V3/`](SmartLocker_V3/) | ESP32-firmware til skabet: lås, dørsensor, klimasensor, RFID-læser og MQTT |
+| [`RFID_Station_V3/`](RFID_Station_V3/README.md) | ESP32 med RC522, der registrerer nøglebrikker direkte mod backend over HTTPS |
+| [`firmware/esp32/`](firmware/esp32/README.md) | Krav og aftaler for skabets firmware |
+| [`infra/`](infra/README.md) | PostgreSQL-rolle til Compose og [opsætning af Raspberry Pi](infra/raspberry-pi/README.md) (Mosquitto, systemd) |
+| [`docs/`](docs/) | [MQTT-aftale](docs/MQTT.md), [database](docs/DATABASE.md), [sikkerhed](docs/SECURITY.md) og [trusselsmodel](docs/THREAT_MODEL.md) |
+
+## Start webappen med Docker
+
+Kør fra repositoryets rod på en Linux-vært med Docker Compose. Udfyld `.env` med forskellige, tilfældige værdier fra `openssl rand -hex 32`.
+
+```bash
+cp .env.example .env
+chmod 600 .env
+# Udfyld .env i en editor.
+docker compose config --quiet
+docker compose up -d --wait db
+docker compose build web
+docker compose run --rm ops migrate
+docker compose up -d web
+```
+
+Åbn [127.0.0.1:3000](http://127.0.0.1:3000). Stop med `docker compose down`. Datavolumenet bevares ved stop og genstart.
+
+### Første administrator
+
+Kør efter migrationen. Kommandoen afviser gentagelse, hvis der allerede findes en administrator.
+
+```bash
+read -rsp 'Adgangskode til administrator: ' skab_admin_password
+printf '\n'
+printf '%s' "$skab_admin_password" | docker compose run --rm -T ops create-admin 'din-mail@eksempel.dk' 'Dit navn'
+unset skab_admin_password
+```
+
+Log ind på `/login`. Administrationen ligger på `/admin`. Selvregistrering er slået fra.
+
+## Lokal udvikling af webappen
+
+Brug Node.js 22. En lokal Next.js-proces kræver `DATABASE_URL`, `BETTER_AUTH_SECRET` og `BETTER_AUTH_URL`, fx i `apps/web/.env.local`.
+
+```bash
+cd apps/web
+npm ci
+npm run dev
+npm run typecheck && npm run lint && npm test
+```
+
+Databasetests kræver en isoleret, tom testdatabase. Se [databasevejledningen](docs/DATABASE.md) for migrationer, tests, backup og gendannelse.

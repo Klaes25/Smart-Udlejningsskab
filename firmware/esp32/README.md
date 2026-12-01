@@ -1,6 +1,6 @@
 # ESP32-firmware
 
-Denne mappe er reserveret til skabets firmware. Kortvariant, sensorer, pinout og byggeværktøj er åbne valg. Der findes endnu ingen firmware eller flashvejledning i repositoryet.
+Skabets firmware ligger indtil videre i [`SmartLocker_V3/`](../../SmartLocker_V3/) i repositoryets rod, og RFID-registreringsstationen i [`RFID_Station_V3/`](../../RFID_Station_V3/README.md). Gruppen har ikke besluttet, om koden skal flyttes hertil. Skabets firmware har endnu ingen README med pinout og flashvejledning. Denne fil beskriver kravene til firmwaren.
 
 Første foreslåede leverance er én måling fra en fysisk sensor til Mosquitto på Raspberry Pi. Notér kortvariant, sensortype, hvad hver måleværdi betyder, og hvad firmwaren rapporterer, når sensoren er utilgængelig. Topics og beskeder står i [MQTT-aftalen](../../docs/MQTT.md), og brokerens login, TLS og ACL i [Pi-opsætningen](../../infra/raspberry-pi/README.md#mosquitto-login-acl-og-tls). [Arduino-simulatoren](../../services/arduino-sim/README.md) viser den forventede adfærd. Aftal enheds-ID, topic, beskedformat og klientrettigheder med den ansvarlige for Pi, så målingen kan følges fra skabet til dashboardet. [Raspberry Pi og MQTT](../../services/local-api/README.md) · [Fælles prøve](../../docs/PROJECT_CONTEXT.md#første-fælles-prøve)
 
