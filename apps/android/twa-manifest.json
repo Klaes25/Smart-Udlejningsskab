@@ -1,6 +1,6 @@
 {
   "packageId": "dk.udlejningsskab.twa",
-  "host": "skab.example.invalid",
+  "host": "skab-dash.swedencentral.cloudapp.azure.com:8443",
   "name": "Smart Udlejningsskab",
   "launcherName": "Udlejningsskab",
   "display": "standalone",
@@ -13,24 +13,34 @@
   "backgroundColor": "#F3F6F6",
   "enableNotifications": false,
   "startUrl": "/",
-  "iconUrl": "https://skab.example.invalid/icons/icon-512.png",
-  "maskableIconUrl": "https://skab.example.invalid/icons/icon-512.png",
-  "webManifestUrl": "https://skab.example.invalid/manifest.webmanifest",
-  "fullScopeUrl": "https://skab.example.invalid/",
+  "iconUrl": "https://skab-dash.swedencentral.cloudapp.azure.com:8443/icons/icon-512.png",
+  "maskableIconUrl": "https://skab-dash.swedencentral.cloudapp.azure.com:8443/icons/icon-512.png",
+  "webManifestUrl": "https://skab-dash.swedencentral.cloudapp.azure.com:8443/manifest.webmanifest",
+  "fullScopeUrl": "https://skab-dash.swedencentral.cloudapp.azure.com:8443/",
   "splashScreenFadeOutDuration": 300,
-  "signingKey": { "path": "./android.keystore", "alias": "udlejningsskab" },
+  "signingKey": {
+    "path": "./android.keystore",
+    "alias": "udlejningsskab"
+  },
   "appVersionCode": 1,
   "appVersion": "1.0.0",
   "shortcuts": [],
   "generatorApp": "bubblewrap-cli",
   "fallbackType": "customtabs",
   "features": {},
-  "alphaDependencies": { "enabled": false },
+  "alphaDependencies": {
+    "enabled": false
+  },
   "enableSiteSettingsShortcut": true,
   "isChromeOSOnly": false,
   "isMetaQuest": false,
-  "minSdkVersion": 23,
-  "fingerprints": [],
+  "minSdkVersion": 24,
+  "fingerprints": [
+    {
+      "name": "udlejningsskab",
+      "value": "F9:08:9C:F2:CF:13:E9:B6:47:87:B6:51:9B:12:A9:E5:BE:ED:DA:CD:89:7F:B9:D8:40:FB:68:BE:20:A2:82:6E"
+    }
+  ],
   "additionalTrustedOrigins": [],
   "retainedBundles": []
 }

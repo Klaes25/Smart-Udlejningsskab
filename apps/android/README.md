@@ -6,7 +6,13 @@ Kun [`twa-manifest.json`](twa-manifest.json) versionsstyres. [Bubblewrap](https:
 
 ## Status
 
-Konfigurationen er valideret med Bubblewrap 1.28.0. Der er endnu ikke bygget eller installeret nogen APK, fordi webappen ikke har en offentlig HTTPS-adresse. `host` i `twa-manifest.json` er en pladsholder (`skab.example.invalid`).
+Appen peger på `https://skab-dash.swedencentral.cloudapp.azure.com:8443/`. En signeret APK (version 1.0.0, Android 7.0 eller nyere) er bygget 1. december 2026 med Bubblewrap 1.28.0, og signaturen er verificeret med `apksigner`. Den er endnu ikke installeret på en telefon.
+
+Webmanifest og ikoner var ikke deployet på serveren ved første build. Ikonerne blev derfor hentet fra en lokal kopi af `apps/web/public`, og `webManifestUrl` blev udeladt i byggekopien. Ikonfilerne er de samme.
+
+Signeringscertifikatets SHA-256-fingeraftryk er `F9:08:9C:F2:CF:13:E9:B6:47:87:B6:51:9B:12:A9:E5:BE:ED:DA:CD:89:7F:B9:D8:40:FB:68:BE:20:A2:82:6E`.
+
+Adressen bruger port 8443. Det er ikke afprøvet, om Chrome godkender bindingen til domænet på en anden port end 443. Hvis ikke, viser appen en adresselinje øverst, men virker ellers.
 
 ## Forudsætninger
 
@@ -15,10 +21,9 @@ Konfigurationen er valideret med Bubblewrap 1.28.0. Der er endnu ikke bygget ell
 
 ## Byg APK'en
 
-Kør fra denne mappe. Erstat `skab.eksempel.dk` med webappens rigtige domæne.
+Kør fra denne mappe. Ret `host` og URL'erne i `twa-manifest.json`, hvis domænet ændres.
 
 ```bash
-sed -i 's/skab\.example\.invalid/skab.eksempel.dk/g' twa-manifest.json
 npx @bubblewrap/cli@1.28.0 doctor
 npx @bubblewrap/cli@1.28.0 update --skipVersionUpgrade
 npx @bubblewrap/cli@1.28.0 build
@@ -36,9 +41,9 @@ Chrome viser kun appen uden adresselinje, når domænet bekræfter appens signer
 2. Sæt i serverens `.env`:
    ```bash
    ANDROID_PACKAGE_NAME=dk.udlejningsskab.twa
-   ANDROID_CERT_SHA256=AB:CD:...   # SHA-256, 32 bytes adskilt af kolon
+   ANDROID_CERT_SHA256=F9:08:9C:F2:CF:13:E9:B6:47:87:B6:51:9B:12:A9:E5:BE:ED:DA:CD:89:7F:B9:D8:40:FB:68:BE:20:A2:82:6E
    ```
-3. Genstart webcontaineren og kontrollér: `curl https://skab.eksempel.dk/.well-known/assetlinks.json`
+3. Genstart webcontaineren og kontrollér: `curl https://skab-dash.swedencentral.cloudapp.azure.com:8443/.well-known/assetlinks.json`
 
 Ruten svarer 404, så længe værdierne mangler eller er ugyldige. Værdierne er offentlige og ikke secrets.
 

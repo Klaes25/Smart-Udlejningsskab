@@ -120,7 +120,7 @@ Kontroller den 26. november på en udviklingsmaskine med Mosquitto 2.1.2 og kun 
 
 ## PWA og Android-app · 1. december 2026
 
-Webappen har et webmanifest og ikoner, så den kan føjes til startskærmen. Der er ingen service worker, og appen virker ikke offline. [`apps/android/`](../apps/android/README.md) indeholder Bubblewrap-konfigurationen til en Android-app (TWA), der åbner webappen. Konfigurationen er valideret, men der er ikke bygget nogen APK, fordi webappen endnu ikke har en offentlig HTTPS-adresse. Ingen del er afprøvet på en telefon.
+Webappen har et webmanifest og ikoner, så den kan føjes til startskærmen. Der er ingen service worker, og appen virker ikke offline. [`apps/android/`](../apps/android/README.md) indeholder Bubblewrap-konfigurationen til en Android-app (TWA), der åbner webappen. Appen peger på Azure-instansen på port 8443. En signeret APK er bygget og verificeret, men ingen del er afprøvet på en telefon. Bindingen til domænet kræver, at denne gren er deployet, og at `ANDROID_PACKAGE_NAME` og `ANDROID_CERT_SHA256` er sat på serveren.
 
 ## Åbne beslutninger og næste milepæle
 
