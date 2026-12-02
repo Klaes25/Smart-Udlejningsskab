@@ -103,3 +103,99 @@ Udviklingsmaskine (Fedora, Mosquitto 2.1.2, OpenSSL 4.0.3) med `--rod`-testopsæ
 | Passwords i scriptets output | Ingen |
 
 Ikke testet endnu: installation med sudo på Pi, kameratjenesten med login, ESP32 med TLS og firewall-reglen.
+
+## Skabets net: Pi'en som access point
+
+Pi'en laver sit eget Wi-Fi til ESP32'en med den faste adresse `10.0.0.1` og får internet fra en Android-telefon via USB-tethering. ESP32'en bruger derfor altid `MQTT_HOST = "10.0.0.1"`, og certifikatet skal kun laves én gang, uanset telefon og mobilnet.
+
+```text
+ESP32 --Wi-Fi--> wlan0 10.0.0.1 (Pi'ens access point)
+                 Pi'en usb0 <--USB-tethering-- Android --mobilnet--> Azure
+```
+
+ESP32'en får ikke adgang til internettet, kun til Pi'en. Falder mobilnettet ud, kan ESP32 og Pi stadig tale sammen, og Pi-tjenesten gemmer hændelserne, til forbindelsen er tilbage.
+
+Forudsætninger: Raspberry Pi OS Bookworm eller nyere med NetworkManager (`nmcli`). Pi 3 har ét Wi-Fi-kort, så den kan ikke både være access point og på telefonens hotspot. Kortet kan kun 2,4 GHz og WPA2.
+
+### 1. Access point
+
+Sæt landekoden, så Wi-Fi'en må sende, og lav et tilfældigt Wi-Fi-password. Passwordet hører til skabets hemmeligheder: gem det i en adgangskodeadministrator, aldrig i Git eller chat.
+
+```bash
+sudo raspi-config nonint do_wifi_country DK
+openssl rand -base64 18          # forslag til Wi-Fi-password
+read -rs PSK                     # indsæt passwordet; det kommer ikke i shell-historikken
+sudo nmcli connection add type wifi ifname wlan0 con-name skabsnet autoconnect yes \
+  ssid Udlaansskab-skab1 802-11-wireless.mode ap 802-11-wireless.band bg 802-11-wireless.channel 6 \
+  wifi-sec.key-mgmt wpa-psk wifi-sec.proto rsn wifi-sec.pairwise ccmp wifi-sec.group ccmp wifi-sec.psk "$PSK" \
+  ipv4.method shared ipv4.addresses 10.0.0.1/24 ipv6.method disabled
+unset PSK
+sudo nmcli connection up skabsnet
+```
+
+`ipv4.method shared` giver ESP32'en en adresse i `10.0.0.0/24` via NetworkManagers DHCP. Har Pi'en gemte Wi-Fi-forbindelser fra før, skal de ikke længere starte automatisk, ellers kæmper de om `wlan0`: find dem med `nmcli connection show` og slå dem fra med `sudo nmcli connection modify <navn> connection.autoconnect no`.
+
+### 2. Internet fra telefonen
+
+Forbind telefonen med USB og slå USB-tethering til under Indstillinger → Netværk og internet → Hotspot og tethering. På mange Android-telefoner skal det slås til igen, hver gang kablet sættes i, eller telefonen genstarter. Pi'en ser telefonen som `usb0` (eller `enx…`), og NetworkManager forbinder selv.
+
+```bash
+nmcli device status              # wlan0: skabsnet, usb0: forbundet
+ping -c 3 1.1.1.1
+```
+
+### 3. Firewall
+
+ESP32'en må kun nå DHCP, NTP og MQTT over TLS på Pi'en:
+
+```bash
+sudo ufw allow in on wlan0 to any port 67 proto udp                              # DHCP
+sudo ufw allow in on wlan0 from 10.0.0.0/24 to 10.0.0.1 port 123 proto udp        # NTP
+sudo ufw allow in on wlan0 from 10.0.0.0/24 to 10.0.0.1 port 8883 proto tcp       # MQTT med TLS
+sudo ufw status verbose          # "routed" skal være deny eller disabled
+```
+
+Hvis SSH er tilladt fra alle net, kan den også nås fra skabsnettet. Det er praktisk, når du sidder ved skabet med en bærbar på skabsnettet, men det giver en enhed på nettet mulighed for at prøve at logge ind. Vurder, om SSH kun skal være tilladt via fx Tailscale.
+
+### 4. Klokkeslæt til ESP32'en
+
+ESP32'en har ingen internetadgang og henter derfor tiden fra Pi'en:
+
+```bash
+sudo apt install chrony          # erstatter systemd-timesyncd
+echo "allow 10.0.0.0/24" | sudo tee /etc/chrony/conf.d/skabsnet.conf
+sudo systemctl restart chrony
+```
+
+### 5. Certifikat til den faste adresse
+
+```bash
+sudo ./opsaet-mosquitto.sh --navn <pi-navn> --ip 10.0.0.1 --forny-certifikater
+```
+
+Giv derefter den firmwareansvarlige det nye `/etc/mosquitto/certs/ca.crt`. Det skal kun gøres igen, hvis certifikaterne bliver fornyet.
+
+### 6. Værdier til ESP32'ens `Secrets.h`
+
+| `Secrets.h` | Værdi |
+| --- | --- |
+| `WIFI_SSID` | `Udlaansskab-skab1` |
+| `WIFI_PASSWORD` | Wi-Fi-passwordet fra trin 1 |
+| `MQTT_HOST` | `10.0.0.1` |
+| `MQTT_PORT` | `8883` |
+| `MQTT_USERNAME`, `MQTT_PASSWORD` | Fra `/etc/udlaansskab/esp32-skab1.txt` |
+| `MQTT_CA_CERT` | Indholdet af `/etc/mosquitto/certs/ca.crt` |
+| `NTP_SERVER1`, `NTP_SERVER2` | `10.0.0.1` |
+
+### 7. Kontrol
+
+Med en bærbar på `Udlaansskab-skab1` og en kopi af `ca.crt`:
+
+```bash
+openssl s_client -connect 10.0.0.1:8883 -CAfile ca.crt -verify_ip 10.0.0.1 </dev/null | grep "Verify return code"   # 0 (ok)
+curl -m 5 https://1.1.1.1        # skal fejle: skabsnettet har ikke adgang til internettet
+```
+
+Genstart Pi'en, og tjek, at `skabsnet` kommer op af sig selv, og at Pi-tjenesten sender hændelser videre, når tetheringen er slået til.
+
+Ikke afprøvet: opsætningen er skrevet ud fra NetworkManagers, ufw's og chronys dokumentation og er ikke kørt på projektets Raspberry Pi 3. Især skal det kontrolleres, at NetworkManagers deling (`ipv4.method shared`) ikke åbner for videresendelse til internettet forbi ufw. Det viser `curl`-testen.
