@@ -2,6 +2,8 @@
 
 Starter skabets tjenester automatisk ved boot og genstarter dem, hvis de går ned.
 
+Skal en ny Pi sættes op fra bunden, så følg [OPSAETNING.md](OPSAETNING.md).
+
 | Fil | Indhold |
 | --- | --- |
 | `udlaansskab-local-api.service` | Lokal Pi-tjeneste (`services/local-api`), kun på `127.0.0.1:8000` |
@@ -9,6 +11,7 @@ Starter skabets tjenester automatisk ved boot og genstarter dem, hvis de går ne
 | `udlaansskab.target` | Samler Mosquitto og tjenesterne, så de kan styres samlet |
 | `udlaansskab.env.example` | Skabelon til `/etc/udlaansskab/udlaansskab.env` (SKAB, MQTT-login, kameraindstillinger) |
 | `install.sh` | Indsætter repo-sti og bruger i filerne og installerer dem |
+| `OPSAETNING.md` | Samlet vejledning fra ny Pi til skab, der sender til Azure |
 
 ## Installation
 
@@ -65,7 +68,7 @@ sudo ./opsaet-mosquitto.sh --navn <pi-navn> --navn <pi-navn>.local --ip <pi-ip>
 sudo ufw allow from 10.0.0.0/24 to any port 8883 proto tcp
 ```
 
-Brug de navne og IP'er, som ESP32 forbinder til. De kommer i certifikatet, og forbindelsen afvises, hvis navnet ikke passer. Scriptet genbruger eksisterende certifikater og passwords. `--forny-certifikater` laver nye. Passwords genereres tilfældigt og vises aldrig i terminalen:
+Brug de navne og IP'er, som ESP32 forbinder til. De kommer i certifikatet, og forbindelsen afvises, hvis navnet ikke passer. Scriptet genbruger eksisterende certifikater og passwords. `--forny-certifikater` laver både ny CA og nyt servercertifikat, så alle ESP32-enheder skal have et nyt `ca.crt`. Passwords genereres tilfældigt og vises aldrig i terminalen:
 
 - `/etc/udlaansskab/local-api.env` og `kamera.env` bruges automatisk af systemd-tjenesterne.
 - `/etc/udlaansskab/esp32-<skab>.txt` (kun root) gives til den firmwareansvarlige sammen med `/etc/mosquitto/certs/ca.crt`.
@@ -169,11 +172,14 @@ sudo systemctl restart chrony
 
 ### 5. Certifikat til den faste adresse
 
+ESP32'en stoler på CA-certifikatet (`ca.crt`), ikke på det enkelte servercertifikat. Behold derfor CA'en, og lav kun et nyt servercertifikat med den faste adresse:
+
 ```bash
-sudo ./opsaet-mosquitto.sh --navn <pi-navn> --ip 10.0.0.1 --forny-certifikater
+sudo rm -f /etc/mosquitto/certs/server.crt   # kun hvis Pi'en allerede har et certifikat uden 10.0.0.1
+sudo ./opsaet-mosquitto.sh --navn <pi-navn> --ip 10.0.0.1
 ```
 
-Giv derefter den firmwareansvarlige det nye `/etc/mosquitto/certs/ca.crt`. Det skal kun gøres igen, hvis certifikaterne bliver fornyet.
+Scriptet genbruger CA og passwords og laver et nyt servercertifikat, fordi `server.crt` mangler. ESP32'ens `ca.crt` og login virker stadig. Brug ikke `--forny-certifikater` her: det laver også en ny CA, og så skal ESP32'en have et nyt `ca.crt`.
 
 ### 6. Værdier til ESP32'ens `Secrets.h`
 
