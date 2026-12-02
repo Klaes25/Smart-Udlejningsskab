@@ -51,7 +51,7 @@ Stien til repositoriet skrives ind i systemd-tjenesterne i trin 7. Flyt det ikke
 
 ## 3. Skabsnet og internet
 
-Følg [Skabets net: Pi'en som access point](README.md#skabets-net-pien-som-access-point), trin 1–4: access point med `10.0.0.1`, USB-tethering fra Android, firewall og NTP.
+Følg [Skabets net: Pi'en som access point](README.md#skabets-net-pien-som-access-point), trin 1–4: access point med `10.0.0.1`, USB-tethering fra Android, firewall og NTP. NTP-trinnet sørger også for, at Pi'en giver tiden videre, når internettet er væk.
 
 Slå SSH til i firewallen, **før** ufw aktiveres, ellers lukker du dig selv ude:
 

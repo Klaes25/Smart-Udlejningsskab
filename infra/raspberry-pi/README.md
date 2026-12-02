@@ -166,9 +166,14 @@ ESP32'en har ingen internetadgang og henter derfor tiden fra Pi'en:
 
 ```bash
 sudo apt install chrony          # erstatter systemd-timesyncd
-echo "allow 10.0.0.0/24" | sudo tee /etc/chrony/conf.d/skabsnet.conf
+printf 'allow 10.0.0.0/24\nlocal stratum 10\n' | sudo tee /etc/chrony/conf.d/skabsnet.conf
 sudo systemctl restart chrony
+chronyc tracking                 # "Leap status: Normal", når Pi'en har fået tiden fra internettet
 ```
+
+`local stratum 10` gør, at Pi'en bliver ved med at give sit eget ur videre, når internettet er væk. Uden den holder chrony op med at svare, og en ESP32, der genstarter under et udfald, får ingen tid.
+
+Pi 3 har intet batteridrevet ur (RTC). Starter Pi'en efter strømsvigt uden internet, kan dens ur gå forkert, og så får både ESP32'en og hændelserne i SQLite et forkert tidspunkt, indtil internettet er tilbage. Et RTC-modul på Pi'en, fx DS3231 på I2C, løser det og kan tages med som videre arbejde. Låsen er ikke i fare: kender ESP32'en ikke tiden, skal den afvise kommandoer.
 
 ### 5. Certifikat til den faste adresse
 
