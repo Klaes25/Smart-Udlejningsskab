@@ -75,8 +75,8 @@ Brug de navne og IP'er, som ESP32 forbinder til. De kommer i certifikatet, og fo
 Pi-tjenesten sender kun videre, når `CENTRAL_API_URL` står i `udlaansskab.env`. Tokenet ligger i sin egen fil, så `opsaet-mosquitto.sh` aldrig overskriver det:
 
 ```bash
-sudo install -m 640 -o root -g "$USER" /dev/null /etc/udlaansskab/central-api.env
-sudoedit /etc/udlaansskab/central-api.env   # CENTRAL_API_TOKEN=<token fra den webansvarlige>
+sudo install -m 640 -o root -g "$USER" central-api.env.example /etc/udlaansskab/central-api.env
+sudoedit /etc/udlaansskab/central-api.env   # udfyld CENTRAL_API_TOKEN med token fra den webansvarlige
 sudo systemctl restart udlaansskab-local-api
 ```
 
