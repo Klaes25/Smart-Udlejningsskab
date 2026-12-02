@@ -155,6 +155,18 @@ Samme dag på test-Pi'en (Raspberry Pi, Ubuntu 26.04, aarch64, Python 3.14) med 
 
 Testresultat 28-11-2026 for afsenderen mod webappens modtager, kun med testdata og uden hardware. På en udviklingsmaskine kørte webappen (`next dev`) mod en midlertidig PostgreSQL 17-container på loopback med runtime-rollen, Pi-tjenesten med `SKAB=testskab` og en midlertidig Mosquitto som separate processer over HTTP på loopback. Tokenet blev udstedt med `ops cabinet-token`. Fire hændelser fra `mosquitto_pub` (låge to gange, `arduino/forbindelse` og `kamera/resultat`) blev sendt og kvitteret og stod i PostgreSQL med samme uuid som i SQLite. Med databasen sat på pause fik en ny hændelse `HTTP 503` og blev liggende. Efter genstart blev den sendt ved næste forsøg med samme uuid og måletid ned til mikrosekunder. Fem hændelser gav fem rækker uden dubletter. Uden token og med forkert token gav `401`, forkert `Host` gav `400`, et andet skab i portionen gav `403`, og en `laas/kommando` blev afvist med `Ugyldigt format` og ikke gemt. Tokenet optrådte ikke i webappens eller Pi-tjenestens log. Ikke afprøvet: HTTPS, Azure, test-Pi'en mod webappen og projektets Raspberry Pi 3.
 
+Testresultat 01-12-2026 kl. 16:56 for internetudfald mod webappen i Azure, kun med testdata og uden ESP32. Pi-tjenesten kørte på test-Pi'en (Raspberry Pi, Ubuntu 26.04, aarch64, Python 3.14) med `SKAB=skab1`, en midlertidig Mosquitto på loopback og beskeder fra `mosquitto_pub`. Den sendte over HTTPS til `https://skab-dash.swedencentral.cloudapp.azure.com:8443/api/pi/haendelser` gennem en lokal CONNECT-proxy. Udfaldet blev simuleret ved at stoppe proxyen, så Pi-tjenesten ikke kunne få forbindelse. Forløbet står i [`tools/udfaldstest/`](tools/udfaldstest/udfaldstest.sh).
+
+| Trin | Resultat |
+| --- | --- |
+| T1 Normal drift, 2 hændelser | Begge sendt og kvitteret inden for 1 s. |
+| T2 Udfald, 3 hændelser | Alle 3 gemt lokalt og ventende. Pi-tjenesten svarede fortsat `ok`. Loggen viste tre mislykkede forsøg med stigende ventetid. |
+| T3 Genstart under udfaldet | De 3 hændelser og antallet af forsøg var bevaret i SQLite efter genstart. |
+| T4 Forbindelsen genoprettet | De 3 hændelser blev sendt og kvitteret efter 22-23 s, uden manuel handling. 5 sendt, 0 ventende, 0 afvist. |
+| T5 Gensendelse af leveret hændelse | Webappen kvitterede igen for samme uuid uden afvisning. |
+
+Tokenet optrådte ikke i nogen log. Testen blev kørt to gange med samme resultat, og et tidligere forsøg stoppede efter T1 på grund af en fejl i testscriptet. Webappen gemmer hændelser med uuid som nøgle og ignorerer dubletter, men antallet af rækker i Azure-databasen er ikke kontrolleret, fordi testen ikke har adgang til den. Et rigtigt netudfald (Wi-Fi eller hotspot væk), hvor forbindelsen hænger i stedet for at blive afvist, er ikke afprøvet. Ikke afprøvet: projektets Raspberry Pi 3, ESP32 og Pi-tjenesten under systemd.
+
 | Forbindelse | Pi-tjenestens ansvar | Aftales med |
 | --- | --- | --- |
 | ESP32 → Mosquitto → Pi-tjeneste | Knyt MQTT-klientens identitet til det tilladte skab og topic. Validér observationen, og bevar hændelses-ID og oprindelig måletid. | Den firmwareansvarlige. Aftal topic, beskedformat, QoS, retained-politik og hvordan en sensorfejl angives. |
