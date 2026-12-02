@@ -60,6 +60,7 @@ udlaansskab/skab1/kamera/resultat   {"anmodning_id": "a1", "status": "GODKENDT",
 
 ## Kendte begrænsninger
 
+- ESP32-firmwaren i `firmware/esp32/SmartLocker_V3` bruger endnu sine egne topics (`locker/01/…`) og ikke denne aftale. Forskellene står i [MQTT-firmware.md](MQTT-firmware.md).
 - Brokerens login og ACL giver endnu ingen konto lov til at publicere på `laas/kommando`. Rettigheden gives først til den autoriserede backend. [ACL](../infra/raspberry-pi/README.md#mosquitto-login-acl-og-tls)
 - MQTT markerer kun en besked som retained, når den leveres ved et nyt abonnement. En retained kommando, der publiceres, mens Arduinoen allerede abonnerer, kommer frem uden markering. Kontrol af `kommando_id` og `tidspunkt` er derfor nødvendig ud over kontrollen af retain-flaget. Afprøvet med Mosquitto 2.1.2 den 26. november 2026.
 - Arduinoen kan endnu ikke selv kontrollere, at en kommando kommer fra en autoriseret backend. Det kræver en signatur eller tilsvarende og hører under #22. Indtil da må låsen kun afprøves i et isoleret testmiljø.
