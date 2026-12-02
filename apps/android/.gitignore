@@ -1,0 +1,11 @@
+# Kun konfiguration og vejledning versionsstyres. Resten genereres af Bubblewrap.
+/*
+!/.gitignore
+!/README.md
+!/twa-manifest.json
+# Signeringsnøgler og byggede apps må aldrig committes.
+*.keystore
+*.jks
+*.apk
+*.aab
+*.idsig
