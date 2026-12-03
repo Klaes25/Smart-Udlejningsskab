@@ -38,3 +38,15 @@ Modellen bruger STRIDE til at vurdere spoofing (S), manipulation (T), benægtels
 | Fremtid · G4–G6 | D/T. Strøm- eller netværksnedbrud, gamle køelementer eller fejltilstand medfører uønsket oplåsning eller manglende nødadgang. | Middel | Høj | Ingen automatisk oplåsning ved kommunikationsfejl. Afprøv sikker tilstand og fysisk nødadgang. |
 
 Inden hardware tilsluttes, skal gruppen fastlægge ansvar og test for hver kritisk grænse og gennemgå modellen ved ændringer i adgang, transport og låsestyring.
+
+## RFID-registreringsstation
+
+| STRIDE og scenarie | Kontrol | Restrisiko |
+| --- | --- | --- |
+| S/E. En station foregiver at være en anden station. | Unikke, roterbare stationstokens og kontrol af sessionsejer. Scope holdes adskilt fra Pi og browser. | Et stjålet token kan bruges på stationens egne jobs, indtil det spærres. |
+| T/R. Samtidige scans, genafspilning eller tabt svar ændrer tilknytning eller audit. | Primærnøgle på scan-ID, immutabel kvittering og atomisk transaktion for brik, session, resultat og audit. | Restore fra før commit kan miste en kvittering, stationen allerede kender. |
+| I. Logs, database eller polling afslører UID, credentials eller lånerdata. | Generisk label, HMAC-digest, SHA-256-tokenhash, TLS og private svar. Audit bruger ID'er frem for UID og credentials. | Fysisk adgang til stationen kan afsløre lokal konfiguration eller NVS. |
+| D. Station, serverur eller backend er midlertidigt utilgængelig. | Pollinggrænser, NTP, 60-sekunders vindue og genforsøg med samme NVS-record. | Én proces kan ramme sin delte grænse. Drift med flere instanser kræver en samlet ingressgrænse. |
+| E. En kopieret UID bruges som identitet. | Registrering er godkendt af en administrator. En UID kan kun reserveres én gang og giver ingen autoritet til at åbne skabet. | En UID kan kopieres fysisk, også når dens databasepost er unik. |
+
+[API-kontrakt og fysisk test](RFID_API.md)

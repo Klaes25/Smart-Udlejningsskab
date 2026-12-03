@@ -10,7 +10,7 @@ export const cabinetStatuses = pgEnum("cabinet_status", ["unknown", "in_service"
 export const observationTopics = pgEnum("observation_topic", ["kamera/resultat", "laage/status", "laas/status",
   "arduino/forbindelse", "pi/forbindelse"]);
 export const eventTypes = pgEnum("event_type", ["equipment_created", "equipment_updated", "equipment_archived", "loan_created", "loan_returned",
-  "user_created", "user_updated", "user_activated", "user_deactivated"]);
+  "user_created", "user_updated", "user_activated", "user_deactivated", "rfid_enrollment", "rfid_card_state", "rfid_station_token"]);
 
 export const user = pgTable("users", {
   id: uuid().primaryKey().defaultRandom(),
@@ -133,4 +133,74 @@ export const cabinetObservation = pgTable("cabinet_observations", {
   receivedAt: instant("received_at").notNull().defaultNow(),
 }, (t) => [
   index("cabinet_observations_cabinet_time_idx").on(t.cabinetId, t.observedAt),
+]);
+
+export const rfidJobState = pgEnum("rfid_job_state", ["pending", "completed", "cancelled", "expired"]);
+export const rfidTagState = pgEnum("rfid_tag_state", ["active", "quarantined", "revoked"]);
+
+export const rfidStation = pgTable("rfid_stations", {
+  id: varchar({ length: 32 }).primaryKey(),
+  tokenHash: varchar("token_hash", { length: 64 }).unique(),
+  auditId: uuid("audit_id").notNull().defaultRandom().unique(),
+}, (t) => [
+  check("rfid_station_id_format", sql`${t.id} ~ '^[A-Za-z0-9_-]{1,32}$'`),
+  check("rfid_station_hash_format", sql`${t.tokenHash} ~ '^[a-f0-9]{64}$'`),
+]);
+
+export const rfidJob = pgTable("rfid_jobs", {
+  id: uuid().primaryKey().defaultRandom(),
+  stationId: varchar("station_id", { length: 32 }).notNull().references(() => rfidStation.id),
+  userId: uuid("user_id").notNull().references(() => user.id),
+  adminId: uuid("admin_id").references(() => user.id, { onDelete: "set null" }),
+  state: rfidJobState().notNull().default("pending"),
+  createdAt: instant("created_at").notNull().defaultNow(),
+  expiresAt: instant("expires_at").notNull(),
+}, (t) => [
+  uniqueIndex("rfid_one_pending_per_station").on(t.stationId).where(sql`${t.state} = 'pending'`),
+  uniqueIndex("rfid_one_pending_per_user").on(t.userId).where(sql`${t.state} = 'pending'`),
+  index("rfid_job_user_created_idx").on(t.userId, t.createdAt),
+  check("rfid_job_window", sql`${t.expiresAt} > ${t.createdAt} AND ${t.expiresAt} <= ${t.createdAt} + interval '60 seconds'`),
+]);
+
+export const rfidTag = pgTable("rfid_tags", {
+  id: uuid().primaryKey().defaultRandom(),
+  digest: varchar({ length: 64 }).notNull().unique(),
+  userId: uuid("user_id").notNull().references(() => user.id),
+  state: rfidTagState().notNull().default("active"),
+  createdAt: instant("created_at").notNull().defaultNow(),
+}, (t) => [
+  check("rfid_tag_digest_format", sql`${t.digest} ~ '^[a-f0-9]{64}$'`),
+  index("rfid_tag_user_created_idx").on(t.userId, t.createdAt),
+  uniqueIndex("rfid_one_current_tag_per_user").on(t.userId).where(sql`${t.state} <> 'revoked'`),
+]);
+
+export const rfidRejection = pgEnum("rfid_rejection", [
+  "session_expired", "session_cancelled", "session_completed", "user_inactive", "card_unavailable", "user_has_card",
+]);
+
+export const rfidReceipt = pgTable("rfid_receipts", {
+  scanId: varchar("scan_id", { length: 32 }).primaryKey(),
+  jobId: uuid("job_id").notNull().references(() => rfidJob.id),
+  uidDigest: varchar("uid_digest", { length: 64 }).notNull(),
+  status: varchar({ length: 3 }).$type<"200" | "409" | "410">().notNull(),
+  reason: rfidRejection(),
+  createdAt: instant("created_at").notNull().defaultNow(),
+}, (t) => [
+  check("rfid_receipt_scan_id_format", sql`${t.scanId} ~ '^[a-f0-9]{32}$'`),
+  check("rfid_receipt_digest_format", sql`${t.uidDigest} ~ '^[a-f0-9]{64}$'`),
+  check("rfid_receipt_outcome", sql`
+    (${t.status} = '200' AND ${t.reason} IS NULL)
+    OR (${t.status} = '409' AND ${t.reason} IS NOT NULL AND ${t.reason} IN ('session_completed', 'card_unavailable', 'user_has_card'))
+    OR (${t.status} = '410' AND ${t.reason} IS NOT NULL AND ${t.reason} IN ('session_expired', 'session_cancelled', 'user_inactive'))
+  `),
+  uniqueIndex("rfid_one_link_per_job").on(t.jobId).where(sql`${t.status} = '200'`),
+  index("rfid_receipt_job_created_idx").on(t.jobId, t.createdAt),
+]);
+
+export const rfidUidConfig = pgTable("rfid_uid_config", {
+  id: boolean().primaryKey().default(true),
+  fingerprint: varchar({ length: 64 }).notNull(),
+}, (t) => [
+  check("rfid_uid_config_singleton", sql`${t.id}`),
+  check("rfid_uid_config_hash_format", sql`${t.fingerprint} ~ '^[a-f0-9]{64}$'`),
 ]);

@@ -18,6 +18,11 @@ export default async function UserPage({ params }: PageProps<"/admin/brugere/[id
   return <>
     <PageHeading title={member.name} description={member.role === "admin" ? "Administratorkonto" : "Lånerkonto"}
       action={<Link className="button outline-button" href="/admin/brugere">Tilbage til brugere</Link>} />
+    {member.role === "borrower" && <Panel title="Nøglebrik">
+      <div className="equipment-form"><Link className="button outline-button" href={`/admin/brugere/${member.id}/brik`}>
+        Administrér nøglebrik
+      </Link></div>
+    </Panel>}
     <Panel title="Brugeroplysninger"><UserForm member={member} /></Panel>
     <Panel title="Kontostatus" action={<Badge tone={member.active ? "green" : "amber"}>
       {member.active ? "Aktiv" : "Deaktiveret"}

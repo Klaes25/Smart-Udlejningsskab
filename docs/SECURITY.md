@@ -54,3 +54,17 @@ Kør kodegennemgang, npm audit, typecheck, lint, enheds- og relevante integratio
 ## Verifikation af webgrænsen
 
 Webappen knytter scripts til en nonce pr. request. Driften skal bevare den konfigurerede Host og den private cachepolitik. TLS-terminering og en limiter på tværs af instanser afventer en godkendt ingress. Den aktuelle rapport beskriver regressionstests, eksponeringskontrol og nødvendige godkendelser. [Sikkerhedsaudit 22. november](SECURITY_AUDIT_2026-11-22.md)
+
+RFID-registrering kræver korrekt origin, en aktuel Better Auth-session og en
+aktiv administrator. PostgreSQL bekræfter aktivstatus igen under skrivning.
+Stationen har sit eget 256-bit bearer-token og kontrollerer HTTPS-certifikat
+og tid før kald. Kun SHA-256-aftrykket af tokenet gemmes. Roter eller spær via
+ejerforbindelsen. RFID-ruterne bruger privat cachepolitik, afgrænset JSON og
+proceslokale grænser for autentificeringsforsøg og polling.
+
+Rå UID'er indgår kun i stationens scan og den matchende kvittering over TLS.
+Databasen gemmer et nøglebundet HMAC-digest. Beskyt og behold UID-nøglen ved
+backup og rollback. Tilbagekaldte UID'er reserveres til deres oprindelige
+ejer. Transaktionslås, begrænsede grants og constraints beskytter status,
+idempotens og audit. En UID kan kopieres og giver ingen adgang til låsen.
+[RFID-kontrakt og drift](RFID_API.md)

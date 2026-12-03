@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { minPasswordLength } from "../lib/password-policy";
 import { useActionState, useRef } from "react";
 import { saveUser, type UserActionState } from "../app/admin/brugere/actions";
@@ -27,6 +28,9 @@ export function UserForm({ member }: { member?: { id: string; name: string; emai
       <small id="borrower-password-help" className="text-muted">Generér en unik adgangskode på mindst {minPasswordLength} tegn i en adgangskodeadministrator. Giv kun adgangskoden til låneren via en godkendt, fortrolig kanal.</small>
     </label>}
     <Feedback state={state} />
+    {state.createdUserId && <div><Link className="text-link" href={`/admin/brugere/${state.createdUserId}/brik`}>
+      Tilknyt nøglebrik til den nye låner
+    </Link></div>}
     <div><button className="button primary-button" disabled={pending}>
       {pending ? "Gemmer…" : member ? "Gem ændringer" : "Opret låner"}
     </button></div>

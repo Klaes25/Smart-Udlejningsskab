@@ -63,8 +63,23 @@ try {
 JS
 psql_test skab_upgrade < drizzle/0002_user_administration.sql
 psql_test skab_upgrade < drizzle/0003_pi_observations.sql
+psql_test skab_upgrade < drizzle/0004_rfid_station.sql
 test "$(docker exec "$pg" psql -XAtq -U skab_owner -d skab_upgrade -c 'select count(*) from loans join users on users.id=loans.user_id where users.active')" = 1
+export RFID_UID_SECRET=$(openssl rand -hex 32)
+export TEST_RFID_SESSION=00000000-0000-4000-8000-000000000003
+export TEST_RFID_EXPIRED=00000000-0000-4000-8000-000000000004
+TEST_RFID_TOKEN=$("${runner[@]}" --log-driver none -e DATABASE_URL="${TEST_OWNER_URL%/*}/skab_upgrade" \
+  "$node_image" node scripts/ops.ts rfid-station-token enroller-01)
+export TEST_RFID_TOKEN
+psql_test skab_upgrade <<SQL
+insert into rfid_jobs (id, station_id, user_id, admin_id, created_at, expires_at, state) values
+  ('$TEST_RFID_SESSION', 'enroller-01', '00000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000001',
+   now(), date_trunc('second', now()) + interval '60 seconds', 'pending'),
+  ('$TEST_RFID_EXPIRED', 'enroller-01', '00000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000001',
+   now() - interval '2 minutes', now() - interval '1 minute', 'expired');
+SQL
 test -f "$build/.next/BUILD_ID"
 "${runner[@]}" -v "$build/.next:/work/.next:ro" -e DATABASE_URL="${TEST_APP_URL%/*}/skab_upgrade" \
+  -e TEST_RFID_TOKEN -e TEST_RFID_SESSION -e TEST_RFID_EXPIRED -e RFID_UID_SECRET \
   -e BETTER_AUTH_URL=http://127.0.0.1:3000 -e TEST_ADMIN_PASSWORD -e TEST_BORROWER_PASSWORD -e BETTER_AUTH_SECRET -e NEXT_TELEMETRY_DISABLED=1 \
   "$node_image" sh -ec 'node node_modules/next/dist/bin/next start -H 127.0.0.1 >/dev/null 2>&1 & server=$!; trap "kill $server" EXIT; node scripts/security-http.mjs'
