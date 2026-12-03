@@ -13,6 +13,7 @@
     "typecheck": "next typegen && tsc --noEmit",
     "lint": "eslint . --max-warnings=0",
     "test": "vitest run",
+    "test:e2e": "bash scripts/e2e.sh",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node --disable-warning=ExperimentalWarning scripts/ops.ts migrate",
     "build:ops": "esbuild scripts/ops.ts --bundle --platform=node --target=node22 --format=esm --outfile=.next/ops.mjs"
@@ -28,6 +29,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.2",
     "@tailwindcss/postcss": "^4.1.0",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",

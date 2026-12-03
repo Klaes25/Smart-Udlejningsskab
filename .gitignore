@@ -253,3 +253,7 @@ id_ed25519
 .docker/
 id_ecdsa
 id_dsa
+
+# Playwright
+apps/web/test-results/
+apps/web/playwright-report/

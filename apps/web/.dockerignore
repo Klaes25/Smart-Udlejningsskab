@@ -26,3 +26,5 @@ coverage
 **/.docker
 **/id_ecdsa
 **/id_dsa
+test-results
+playwright-report
