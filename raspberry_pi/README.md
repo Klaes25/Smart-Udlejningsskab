@@ -111,6 +111,12 @@ SD-adapter og USB-stik forveksles én gang hver. Ved grænsen 0,85 blev begge fa
 Testsættet er for lille til at være pålideligt. Modellen skal gentrænes med
 billeder fra skabets kamera (#36).
 
+## Testresultat 24-11-2026
+
+Kameratjenesten testet end-to-end over MQTT på test-Pi (uden TLS, testbillede,
+simuleret backend og Arduino). Inference 41,5 ms i gennemsnit over 10 kørsler,
+194 ms første gang. Se `docs/testresultater/2026-11-24/mqtt_end_to_end.txt`.
+
 ## Begrænsninger
 
 - Delsystemet styrer ikke låsen. Låsen må ikke styres alene af modellens output.

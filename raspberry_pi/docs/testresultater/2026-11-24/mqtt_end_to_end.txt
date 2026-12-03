@@ -1,0 +1,53 @@
+MQTT end-to-end-test af kameratjenesten
+=======================================
+Dato: natten mellem 23. og 24. november 2026 (tidsstempler i loggen er UTC; 23:13 UTC = 00:13 dansk tid 24/11)
+Udført af: Rinus
+
+Opsætning
+- Broker: Mosquitto på Rinus' test-Pi (Raspberry Pi 3 Model B, Ubuntu 64-bit, 10.0.0.83, port 1883, uden TLS)
+  Bemærk: ikke projektets Pi og ikke den senere TLS/ACL-opsætning.
+- Pi'en kørte: python -m scripts.kamera_service --test-billede dataset/test/usb_stik/1.jpg
+  (fast testbillede i stedet for kamera, derfor er billede_ms kun 1-5 ms = filkopi)
+- Model: testmodellen fra 22/11 (MobileNetV2, 3 klasser, .tflite via ai-edge-litert)
+- Backend og Arduino simuleret med mosquitto_pub fra Fedora-PC (10.0.0.171)
+- Log optaget med: mosquitto_sub -h 10.0.0.83 -t 'udlaansskab/#' -v
+
+Resultat
+- Linje 1-4: ét samlet forløb. Pi melder online, lågen meldes lukket, backend sender
+  kamera/anmodning, Pi svarer på kamera/resultat med samme anmodning_id og udlaan_id.
+  usb_stik genkendt med sikkerhed 0,74 < grænse 0,85 -> AFVENTER_KONTROL (som forventet).
+- Derefter 10 anmodninger (maal1-maal10) til måling af inference-tid:
+  Første kørsel efter start: 194 ms (opvarmning)
+  maal1-maal10: 43, 41, 41, 41, 42, 43, 41, 41, 41, 41 ms
+  Gennemsnit 41,5 ms, median 41 ms, min 41, max 43, standardafvigelse 0,85 ms
+- Samme billede gav samme sikkerhed hver gang (0,7427) -> deterministisk.
+
+Ikke afprøvet i denne test: rigtigt kamera, rigtig ESP32, rigtig backend, TLS.
+
+Rå log
+------
+rinus@fedora:~$ mosquitto_sub -h 10.0.0.83 -t 'udlaansskab/#' -v
+udlaansskab/skab1/pi/forbindelse online
+udlaansskab/skab1/laage/status {"lukket":true}
+udlaansskab/skab1/kamera/anmodning {"anmodning_id":"a1","forventet_type":"usb_stik","udlaan_id":42}
+udlaansskab/skab1/kamera/resultat {"event_id": "7c1830ee-2cde-4626-b674-029cff59e1a4", "timestamp_utc": "2026-11-23T23:13:21.266207+00:00", "forventet_type": "usb_stik", "genkendt_type": "usb_stik", "sikkerhed": 0.7427197694778442, "laage_lukket": true, "status": "AFVENTER_KONTROL", "forklaring": "Usikkert genkendelsesresultat", "anmodning_id": "a1", "udlaan_id": 42, "billede": "20261123T231321_a1.jpg", "billede_ms": 5, "inference_ms": 194}
+udlaansskab/skab1/kamera/anmodning {"anmodning_id":"maal1","forventet_type":"usb_stik"}
+udlaansskab/skab1/kamera/resultat {"event_id": "38f4b5d0-50d2-4e91-af3e-ced8564f09d5", "timestamp_utc": "2026-11-23T23:14:11.429468+00:00", "forventet_type": "usb_stik", "genkendt_type": "usb_stik", "sikkerhed": 0.7427197694778442, "laage_lukket": true, "status": "AFVENTER_KONTROL", "forklaring": "Usikkert genkendelsesresultat", "anmodning_id": "maal1", "udlaan_id": null, "billede": "20261123T231411_maal1.jpg", "billede_ms": 2, "inference_ms": 43}
+udlaansskab/skab1/kamera/anmodning {"anmodning_id":"maal2","forventet_type":"usb_stik"}
+udlaansskab/skab1/kamera/resultat {"event_id": "2a0a1963-bf03-446b-9337-175669556421", "timestamp_utc": "2026-11-23T23:14:13.462020+00:00", "forventet_type": "usb_stik", "genkendt_type": "usb_stik", "sikkerhed": 0.7427197694778442, "laage_lukket": true, "status": "AFVENTER_KONTROL", "forklaring": "Usikkert genkendelsesresultat", "anmodning_id": "maal2", "udlaan_id": null, "billede": "20261123T231413_maal2.jpg", "billede_ms": 2, "inference_ms": 41}
+udlaansskab/skab1/kamera/anmodning {"anmodning_id":"maal3","forventet_type":"usb_stik"}
+udlaansskab/skab1/kamera/resultat {"event_id": "5f2319b4-efeb-4146-9682-0b6997c10ca2", "timestamp_utc": "2026-11-23T23:14:15.481899+00:00", "forventet_type": "usb_stik", "genkendt_type": "usb_stik", "sikkerhed": 0.7427197694778442, "laage_lukket": true, "status": "AFVENTER_KONTROL", "forklaring": "Usikkert genkendelsesresultat", "anmodning_id": "maal3", "udlaan_id": null, "billede": "20261123T231415_maal3.jpg", "billede_ms": 1, "inference_ms": 41}
+udlaansskab/skab1/kamera/anmodning {"anmodning_id":"maal4","forventet_type":"usb_stik"}
+udlaansskab/skab1/kamera/resultat {"event_id": "d03aa882-1358-4e97-9c53-613cafd3da98", "timestamp_utc": "2026-11-23T23:14:17.501973+00:00", "forventet_type": "usb_stik", "genkendt_type": "usb_stik", "sikkerhed": 0.7427197694778442, "laage_lukket": true, "status": "AFVENTER_KONTROL", "forklaring": "Usikkert genkendelsesresultat", "anmodning_id": "maal4", "udlaan_id": null, "billede": "20261123T231417_maal4.jpg", "billede_ms": 2, "inference_ms": 41}
+udlaansskab/skab1/kamera/anmodning {"anmodning_id":"maal5","forventet_type":"usb_stik"}
+udlaansskab/skab1/kamera/resultat {"event_id": "90ac492e-216e-4e73-9ef9-b926796f126d", "timestamp_utc": "2026-11-23T23:14:19.536474+00:00", "forventet_type": "usb_stik", "genkendt_type": "usb_stik", "sikkerhed": 0.7427197694778442, "laage_lukket": true, "status": "AFVENTER_KONTROL", "forklaring": "Usikkert genkendelsesresultat", "anmodning_id": "maal5", "udlaan_id": null, "billede": "20261123T231419_maal5.jpg", "billede_ms": 1, "inference_ms": 42}
+udlaansskab/skab1/kamera/anmodning {"anmodning_id":"maal6","forventet_type":"usb_stik"}
+udlaansskab/skab1/kamera/resultat {"event_id": "2b42723c-fbc9-483f-8282-22dc9f4097e1", "timestamp_utc": "2026-11-23T23:14:21.576951+00:00", "forventet_type": "usb_stik", "genkendt_type": "usb_stik", "sikkerhed": 0.7427197694778442, "laage_lukket": true, "status": "AFVENTER_KONTROL", "forklaring": "Usikkert genkendelsesresultat", "anmodning_id": "maal6", "udlaan_id": null, "billede": "20261123T231421_maal6.jpg", "billede_ms": 2, "inference_ms": 43}
+udlaansskab/skab1/kamera/anmodning {"anmodning_id":"maal7","forventet_type":"usb_stik"}
+udlaansskab/skab1/kamera/resultat {"event_id": "00c9b26b-086f-43c5-9498-27687f911e37", "timestamp_utc": "2026-11-23T23:14:23.586809+00:00", "forventet_type": "usb_stik", "genkendt_type": "usb_stik", "sikkerhed": 0.7427197694778442, "laage_lukket": true, "status": "AFVENTER_KONTROL", "forklaring": "Usikkert genkendelsesresultat", "anmodning_id": "maal7", "udlaan_id": null, "billede": "20261123T231423_maal7.jpg", "billede_ms": 1, "inference_ms": 41}
+udlaansskab/skab1/kamera/anmodning {"anmodning_id":"maal8","forventet_type":"usb_stik"}
+udlaansskab/skab1/kamera/resultat {"event_id": "fb57223c-e440-4fa9-a5cb-afc54eb79210", "timestamp_utc": "2026-11-23T23:14:25.601981+00:00", "forventet_type": "usb_stik", "genkendt_type": "usb_stik", "sikkerhed": 0.7427197694778442, "laage_lukket": true, "status": "AFVENTER_KONTROL", "forklaring": "Usikkert genkendelsesresultat", "anmodning_id": "maal8", "udlaan_id": null, "billede": "20261123T231425_maal8.jpg", "billede_ms": 1, "inference_ms": 41}
+udlaansskab/skab1/kamera/anmodning {"anmodning_id":"maal9","forventet_type":"usb_stik"}
+udlaansskab/skab1/kamera/resultat {"event_id": "72ff38fd-9016-4506-89f7-1b0b50a78dc9", "timestamp_utc": "2026-11-23T23:14:27.637291+00:00", "forventet_type": "usb_stik", "genkendt_type": "usb_stik", "sikkerhed": 0.7427197694778442, "laage_lukket": true, "status": "AFVENTER_KONTROL", "forklaring": "Usikkert genkendelsesresultat", "anmodning_id": "maal9", "udlaan_id": null, "billede": "20261123T231427_maal9.jpg", "billede_ms": 2, "inference_ms": 41}
+udlaansskab/skab1/kamera/anmodning {"anmodning_id":"maal10","forventet_type":"usb_stik"}
+udlaansskab/skab1/kamera/resultat {"event_id": "0e36d26a-9935-4789-a2d9-987f3a87aa86", "timestamp_utc": "2026-11-23T23:14:29.761019+00:00", "forventet_type": "usb_stik", "genkendt_type": "usb_stik", "sikkerhed": 0.7427197694778442, "laage_lukket": true, "status": "AFVENTER_KONTROL", "forklaring": "Usikkert genkendelsesresultat", "anmodning_id": "maal10", "udlaan_id": null, "billede": "20261123T231429_maal10.jpg", "billede_ms": 2, "inference_ms": 41}
