@@ -10,7 +10,7 @@ Smart Udlejningsskab er et tværfagligt eksamensprojekt på 3. semester af IT-te
 
 Den danske Next.js-webapp består af en offentlig forside, et brugerområde med egne udlån og et beskyttet administrationsområde. Dashboardets nøgletal beregnes i PostgreSQL. Siderne viser registrerede brugere, udstyr, udlån, skabe og audithændelser og har tomme tilstande. Udstyr kan oprettes, søges, filtreres, redigeres, skifte status og arkiveres. Hvert udstyrsskift og den tilhørende auditpost gemmes i én transaktion.
 
-Better Auth håndterer login og sessioner. Administratorrollen håndhæves på serversiden. Første administrator oprettes ved en eksplicit driftskommando. Udlån vises i UI, og oprettelse og aflevering af lån afventer en senere arbejdsgang. Hardwarestatus vises som ukendt eller ikke integreret.
+Better Auth håndterer login og sessioner. Administratorrollen håndhæves på serversiden. Første administrator oprettes ved en eksplicit driftskommando. Udlån vises i UI, og oprettelse og aflevering af lån afventer en senere arbejdsgang. Dashboardet viser skabets seneste rapporterede låge-, lås- og forbindelsesstatus.
 
 Webappen er en modulær monolit med PostgreSQL 17, Drizzle ORM og eksplicitte migrationer. Zod validerer serverinput, og Vitest dækker validering og databaseadfærd. Docker Compose binder webappen til IPv4-loopback og holder databaseporten privat. Webappens databaserolle er adskilt fra ejeren og migrationskommandoen. [Datamodel og drift](DATABASE.md) · [Sikkerhedsgrundlag](SECURITY.md)
 
@@ -24,7 +24,7 @@ Migration `0002_user_administration` giver eksisterende konti aktivstatus som st
 
 ## Samarbejde om web, Raspberry Pi og ESP32
 
-På Linux-skoleserveren omfatter Compose webappen, PostgreSQL og driftskommandoen `ops`. Dashboardet læser skabsregistreringer fra PostgreSQL og viser låsetilstand som “Ukendt” og forbindelse som “Ikke integreret”. Pi- og firmwaremapperne indeholder hver en README. Gruppens eventuelle forsøg på egne enheder skal verificeres sammen, før de kan beskrives som en integration i dette repository.
+På Linux-skoleserveren omfatter Compose webappen, PostgreSQL og driftskommandoen `ops`. Dashboardet læser skabsregistreringer og den seneste observation af `laage/status`, `laas/status` og `arduino/forbindelse` fra PostgreSQL. Låge og lås vises kun som kendte, mens ESP32'en er online; ellers vises de som “Ukendt” med seneste måling. Visningen er testet med syntetiske hændelser gennem Pi-modtageren, ikke med rigtig hardware. Pi- og firmwaremapperne indeholder hver en README. Gruppens eventuelle forsøg på egne enheder skal verificeres sammen, før de kan beskrives som en integration i dette repository.
 
 | Arbejdsområde | Hvad området leverer ved næste integration | Hvad de andre skal kunne bruge |
 | --- | --- | --- |

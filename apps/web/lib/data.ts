@@ -1,6 +1,7 @@
-import { and, asc, count, desc, eq, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { getDb, type Database } from "../db/client.ts";
-import { cabinet, equipment, event, loan, user } from "../db/schema.ts";
+import { cabinet, cabinetObservation, equipment, event, loan, user } from "../db/schema.ts";
+import { stateTopics, type LatestReadings } from "./cabinet-state.ts";
 import { AccessDenied, authorizeAdmin, type Actor } from "./access.ts";
 import { equipmentInput, idInput, equipmentFilter } from "./validation.ts";
 import type { z } from "zod";
@@ -91,6 +92,23 @@ export function listCabinets(db: Database) {
   return db.select({
     id: cabinet.id, name: cabinet.name, description: cabinet.description, status: cabinet.status, lastObservedAt: cabinet.lastObservedAt,
   }).from(cabinet).orderBy(asc(cabinet.name), asc(cabinet.id)).limit(250);
+}
+
+/** Seneste observation pr. skab for låge, lås og ESP32-forbindelse. */
+export async function latestCabinetReadings(db: Database) {
+  const rows = await db.selectDistinctOn([cabinetObservation.cabinetId, cabinetObservation.topic], {
+    cabinetId: cabinetObservation.cabinetId, topic: cabinetObservation.topic,
+    data: cabinetObservation.data, observedAt: cabinetObservation.observedAt,
+  }).from(cabinetObservation)
+    .where(inArray(cabinetObservation.topic, [...stateTopics]))
+    .orderBy(cabinetObservation.cabinetId, cabinetObservation.topic, desc(cabinetObservation.observedAt));
+  const byCabinet = new Map<string, LatestReadings>();
+  for (const row of rows) {
+    const readings = byCabinet.get(row.cabinetId) ?? {};
+    readings[row.topic as keyof LatestReadings] = { data: row.data, observedAt: row.observedAt };
+    byCabinet.set(row.cabinetId, readings);
+  }
+  return byCabinet;
 }
 
 export type EquipmentRow = Awaited<ReturnType<typeof listEquipment>>[number];

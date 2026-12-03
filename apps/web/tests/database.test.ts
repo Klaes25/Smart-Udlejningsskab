@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { connectDatabase } from "../db/client";
 import { account, cabinet, cabinetObservation, equipment, event, loan, session, user } from "../db/schema";
 import { createAuth } from "../lib/auth";
-import { changeEquipment, dashboardMetrics, findEquipment, listCabinets, listEquipment, listEvents, listLoans, listUsers, readData } from "../lib/data";
+import { changeEquipment, dashboardMetrics, findEquipment, latestCabinetReadings, listCabinets, listEquipment, listEvents, listLoans, listUsers, readData } from "../lib/data";
 import { findCabinetByToken, receiveObservations } from "../lib/pi-ingest";
 import { changeUser } from "../lib/users";
 import { createFirstAdmin, issueCabinetToken, revokeCabinetToken } from "../scripts/ops";
@@ -287,6 +287,17 @@ describe.skipIf(!ownerUrl || !appUrl)("isoleret PostgreSQL 17 med migreret tom d
     await expect(runtime!.db.update(cabinetObservation).set({ data: {} }).where(eq(cabinetObservation.id, ids[0]))).rejects.toThrow();
     await expect(runtime!.db.delete(cabinetObservation).where(eq(cabinetObservation.id, ids[0]))).rejects.toThrow();
     expect(Object.keys((await listCabinets(runtime!.db))[0])).not.toContain("ingestTokenHash");
+    // Dashboardet får den nyeste måling pr. emne, også når en ældre ankommer senere.
+    await receiveObservations(runtime!.db, testskab!, { skab: "testskab", haendelser: [
+      observation(randomUUID(), "2026-11-28T10:10:00Z", { lukket: false }),
+      { ...observation(randomUUID(), "2026-11-28T10:08:00Z", { status: "online" }), emne: "arduino/forbindelse" },
+      observation(randomUUID(), "2026-11-28T10:09:00Z", { lukket: true }),
+    ] }, now);
+    const latest = (await latestCabinetReadings(runtime!.db)).get(testskab!.id);
+    expect(latest?.["laage/status"]).toEqual({ data: { lukket: false }, observedAt: new Date("2026-11-28T10:10:00Z") });
+    expect(latest?.["arduino/forbindelse"]?.data).toEqual({ status: "online" });
+    expect(latest?.["laas/status"]).toBeUndefined();
+    expect((await latestCabinetReadings(runtime!.db)).has(andetskab!.id)).toBe(false);
     // Et nyt token erstatter det gamle, og spærring virker med det samme.
     const rotated = await issueCabinetToken(owner!.db, { slug: "testskab" });
     expect(await findCabinetByToken(runtime!.db, token)).toBeNull();

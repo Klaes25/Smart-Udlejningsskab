@@ -8,7 +8,7 @@
 | `equipment` | UUID, navn, beskrivelse, kategori, valgfrit unikt serienummer, registreret status og tidsstempler. Navn, kategori og udfyldt serienummer kan ikke være blanke. |
 | `loans` | UUID og to foreign keys til bruger og udstyr. Et partielt unikt indeks tillader højst ét aktivt udlån pr. genstand. Check constraints binder status til faktisk aflevering og sikrer kronologien. |
 | `events` | UUID, type, beskrivelse, tidspunkt, mål-ID og valgfri brugerrelation. Mål-ID kan referere til forskellige objekttyper. Runtime-rollen kan tilføje og læse hændelser. |
-| `cabinets` | UUID, navn, beskrivelse, registreret status og seneste observation. `slug` er skabsnavnet i MQTT-topics (fx `skab1`), og `ingest_token_hash` er SHA-256 af Pi'ens token. Låsetilstand og forbindelsesstatus vises endnu som ukendt og ikke integreret. |
+| `cabinets` | UUID, navn, beskrivelse, registreret status og seneste observation. `slug` er skabsnavnet i MQTT-topics (fx `skab1`), og `ingest_token_hash` er SHA-256 af Pi'ens token. Dashboardet viser lågens, låsens og ESP32'ens seneste tilstand ud fra `cabinet_observations`. |
 | `cabinet_observations` | Observationer fra Pi'en. Primærnøglen er Pi'ens `haendelse_uuid`, så gensendelser ikke giver dubletter. Skab, emne, JSON-data, måletid (`observed_at`) og modtagelsestid. Runtime-rollen kan kun indsætte og læse. |
 | `auth_accounts`, `auth_sessions`, `auth_verifications` | Better Auths credentials, sessioner og verifikationstabellen til auth-skemaet. Konto og session refererer til brugeren. |
 
