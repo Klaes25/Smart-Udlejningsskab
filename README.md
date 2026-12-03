@@ -60,3 +60,16 @@ npm run typecheck && npm run lint && npm test
 ```
 
 Databasetests kræver en isoleret, tom testdatabase. Se [databasevejledningen](docs/DATABASE.md) for migrationer, tests, backup og gendannelse.
+
+### Playwright-test af brugerforløb
+
+`npm run test:e2e` afprøver webappen i en browser: login uden adgang, forkert adgangskode, administratorens oprettelse af udstyr og låner, og at en låner ikke kan åbne administrationen. Scriptet `scripts/e2e.sh` starter en tom PostgreSQL 17 i en midlertidig container på `127.0.0.1`, kører migrationerne, opretter en testadministrator med tilfældig adgangskode, bygger webappen og starter den på port 3100 med runtime-rollen. Containeren slettes bagefter.
+
+```bash
+cd apps/web
+npx playwright install --only-shell chromium   # første gang
+npm run test:e2e
+npx playwright show-report                     # rapport ved fejl
+```
+
+Kræver Docker og imaget `postgres:17-bookworm`. Testene kan ikke køres mod en database med driftsdata: konfigurationen afviser at starte uden scriptet.
