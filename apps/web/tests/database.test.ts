@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { connectDatabase } from "../db/client";
 import { account, cabinet, cabinetObservation, equipment, event, loan, session, user } from "../db/schema";
 import { createAuth } from "../lib/auth";
+import { describeCabinetState } from "../lib/cabinet-state";
 import { changeEquipment, dashboardMetrics, findEquipment, latestCabinetReadings, listCabinets, listEquipment, listEvents, listLoans, listUsers, readData } from "../lib/data";
 import { findCabinetByToken, receiveObservations } from "../lib/pi-ingest";
 import { changeUser } from "../lib/users";
@@ -281,6 +282,20 @@ describe.skipIf(!ownerUrl || !appUrl)("isoleret PostgreSQL 17 med migreret tom d
     expect(await receiveObservations(runtime!.db, andetskab!, { skab: "andetskab", haendelser: [{ ...observation(ids[0], "2026-11-28T11:00:00Z"), skab: "andetskab" }] }, now))
       .toEqual({ kind: "ok", receipt: { modtaget: [], afvist: [{ haendelse_uuid: ids[0], aarsag: "Hændelses-id er brugt af et andet skab" }] } });
     expect(await receiveObservations(runtime!.db, andetskab!, batch, now)).toEqual({ kind: "wrong-cabinet" });
+    const header = { schema: 3, locker_id: "01", boot_id: "a".repeat(32) };
+    const native = [
+      { ...observation(randomUUID(), "2026-11-28T11:59:50Z"), emne: "status", data: { ...header, online: true } },
+      { ...observation(randomUUID(), "2026-11-28T11:59:55Z"), emne: "state",
+        data: { ...header, door_known: true, door_closed: false, lock_ready: true } },
+      { ...observation(randomUUID(), "2026-11-28T11:59:56Z"), emne: "climate",
+        data: { ...header, temp_c: 22.5, humidity_pct: 44 } },
+    ];
+    expect(await receiveObservations(runtime!.db, testskab!, { skab: "testskab", haendelser: native }, now))
+      .toEqual({ kind: "ok", receipt: { modtaget: native.map((r) => r.haendelse_uuid), afvist: [] } });
+    const readings = (await latestCabinetReadings(runtime!.db)).get(testskab!.id)!;
+    expect(readings.state?.data).toEqual(native[1].data);
+    expect(describeCabinetState(readings, (date) => date.toISOString(), now))
+      .toMatchObject({ door: { label: "Åben" }, esp32: { label: "Online" } });
     // Runtime-rollen kan hverken ændre tokens, skabsnavne eller gemte observationer.
     await expect(runtime!.db.update(cabinet).set({ ingestTokenHash: null }).where(eq(cabinet.id, testskab!.id))).rejects.toThrow();
     await expect(runtime!.db.update(cabinet).set({ slug: "andetskab2" }).where(eq(cabinet.id, testskab!.id))).rejects.toThrow();

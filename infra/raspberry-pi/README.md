@@ -57,11 +57,11 @@ Hver klient har sin egen MQTT-bruger, og ACL-filen (`mosquitto/udlaansskab.acl.i
 
 | Bruger | Må læse | Må skrive |
 | --- | --- | --- |
-| `pi-local-api` | `kamera/resultat`, `laage/status`, `laas/status`, `arduino/forbindelse`, `pi/forbindelse` | `backend/forbindelse` |
-| `pi-kamera` | `kamera/anmodning`, `laage/status` | `kamera/resultat`, `pi/forbindelse` |
-| `esp32-<skab>` | `laas/kommando` | `laage/status`, `laas/status`, `laas/svar`, `arduino/forbindelse` |
+| `pi-local-api` | `locker/<id>/{status,state,climate,event}` og lokale `kamera/resultat`, `laas/status`, `pi/forbindelse` | `locker/<id>/event/ack` og lokal `backend/forbindelse` |
+| `pi-kamera` | `locker/<id>/{status,state}` og lokal `kamera/anmodning` | Lokale `kamera/resultat` og `pi/forbindelse` |
+| `esp32-<skab>` | `locker/<id>/{event/ack,access/decision,capture/done,session/result,recovery/resolve}` | `locker/<id>/{status,state,climate,event}` og lokal `laas/status` til særskilt låsemåling |
 
-Ingen må endnu skrive `laas/kommando` eller `kamera/anmodning`. Det gives først til den autoriserede backend, når kommandovejen er designet.
+De lokale topics starter med `udlaansskab/<skab>/`. Brokeropsætningen bruger `01` som firmware-ID og skriver det til `esp32-mqtt.env`. Brug `--esp32-id` ved et andet ID i firmwaren. Ingen konto må sende adgangsgodkendelser eller kameraanmodninger.
 
 ```bash
 sudo ./opsaet-mosquitto.sh --navn <pi-navn> --navn <pi-navn>.local --ip <pi-ip>

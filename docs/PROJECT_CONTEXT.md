@@ -122,6 +122,14 @@ Kontroller den 26. november på en udviklingsmaskine med Mosquitto 2.1.2 og kun 
 
 Webappen har et webmanifest og ikoner, så den kan føjes til startskærmen. Der er ingen service worker, og appen virker ikke offline. [`apps/android/`](../apps/android/README.md) indeholder Bubblewrap-konfigurationen til en Android-app (TWA), der åbner webappen. Appen peger på Azure-instansen på port 8443. En signeret APK er bygget og verificeret, men ingen del er afprøvet på en telefon. Bindingen til domænet kræver, at denne gren er deployet, og at `ANDROID_PACKAGE_NAME` og `ANDROID_CERT_SHA256` er sat på serveren.
 
+## SmartLocker V3 MQTT · 4. december 2026
+
+Pi, central API og dashboard bruger firmwaretelemetri med schema 3. De eksisterende kameratopics, skabstokens og særskilte låsemålinger bevares. [MQTT-aftale](MQTT.md) · [Opdatering af Pi](MQTT-firmware.md)
+
+Med syntetiske ESP32-beskeder bestod prøven af Mosquitto med TLS, afvisning af forkert skab og adgangsgodkendelser, SQLite-udbakken samt gentaget journal-kvittering. Vitest bestod 61 tests mod en isoleret PostgreSQL 17 efter migration og en gentagelse af migrationen. Chromium viste online/offline, lågens tilstand og den særskilte låsemåling efter kald til central API. Der indgik ingen fysisk Pi, ESP32, lås eller kamera.
+
+Den særskilte Azure-testbackend `skab-pi-dev` kører med migration `0004_esp32_observations`. HTTPS-modtageren kvitterede for schema 3 via Pi-tjenestens normale HTTPS-afsender, og de 14 eksisterende observationer var bevaret. Prøven genbrugte eksisterende hændelses-id'er for at teste modtagelse og idempotens uden at tilføje testmålinger til skabets historik. Opdatering af den fysiske Pi og en måling fra selve lågen afventer adgang til skabet.
+
 ## Åbne beslutninger og næste milepæle
 
 - Aftal kontogendannelse, administrator-MFA, datalagring og godkendt backup-/restore-proces, før persondata lægges ind i et delt miljø.

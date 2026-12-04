@@ -24,6 +24,14 @@ CREATE TABLE IF NOT EXISTS tilstand (
     opdateret_utc TEXT NOT NULL,
     PRIMARY KEY (skab, emne)
 );
+CREATE TABLE IF NOT EXISTS esp32_journal (
+    skab TEXT NOT NULL,
+    locker_id TEXT NOT NULL,
+    event_id TEXT NOT NULL,
+    data_json TEXT NOT NULL,
+    modtaget_utc TEXT NOT NULL,
+    PRIMARY KEY (skab, locker_id, event_id)
+);
 """
 
 
@@ -64,34 +72,37 @@ def opret(sti: Path) -> None:
         conn.close()
 
 
-def gem(sti: Path, skab: str, obs: Observation) -> bool:
+def gem(sti: Path, skab: str, obs: Observation, *, forny_efter: int | None = None) -> bool:
     """Gem en observation. Returnerer True, hvis den var ny.
 
     Hændelser med samme id gemmes kun én gang. En tilstand gemmes kun som
     hændelse, når værdien ændres, så retained beskeder ved genforbindelse
-    ikke giver dubletter.
+    ikke giver dubletter. Forny_efter tillader periodiske målinger i sekunder.
     """
-    nu = datetime.now(timezone.utc).isoformat()
+    nu = datetime.now(timezone.utc)
     data_json = json.dumps(obs.data, ensure_ascii=False)
     conn = _forbind(sti)
     try:
         with conn:  # én transaktion: tilstand og hændelse gemmes samlet eller slet ikke
             if obs.tilstand is not None:
                 raekke = conn.execute(
-                    "SELECT vaerdi FROM tilstand WHERE skab = ? AND emne = ?", (skab, obs.emne)
+                    "SELECT vaerdi, opdateret_utc FROM tilstand WHERE skab = ? AND emne = ?", (skab, obs.emne)
                 ).fetchone()
                 if raekke and raekke["vaerdi"] == obs.tilstand:
-                    return False
+                    if forny_efter is None or (
+                        nu - datetime.fromisoformat(raekke["opdateret_utc"])
+                    ).total_seconds() < forny_efter:
+                        return False
                 conn.execute(
                     "INSERT INTO tilstand (skab, emne, vaerdi, opdateret_utc) VALUES (?, ?, ?, ?) "
                     "ON CONFLICT (skab, emne) DO UPDATE SET vaerdi = excluded.vaerdi, "
                     "opdateret_utc = excluded.opdateret_utc",
-                    (skab, obs.emne, obs.tilstand, nu),
+                    (skab, obs.emne, obs.tilstand, nu.isoformat()),
                 )
             cur = conn.execute(
                 "INSERT OR IGNORE INTO haendelser (uuid, haendelse_id, skab, emne, data_json, modtaget_utc) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
-                (str(uuid.uuid4()), obs.haendelse_id, skab, obs.emne, data_json, nu),
+                (str(uuid.uuid4()), obs.haendelse_id, skab, obs.emne, data_json, nu.isoformat()),
             )
             return cur.rowcount == 1
     finally:
@@ -124,6 +135,31 @@ def hent_tilstand(sti: Path, skab: str) -> dict:
     finally:
         conn.close()
     return {r["emne"]: {"vaerdi": r["vaerdi"], "opdateret_utc": r["opdateret_utc"]} for r in raekker}
+
+
+def journalfoer_esp32(sti: Path, skab: str, data: dict) -> bool:
+    """Journalfør en hændelse før MQTT-kvittering."""
+    nu = datetime.now(timezone.utc).isoformat()
+    data_json = json.dumps(data, sort_keys=True, ensure_ascii=True)
+    conn = _forbind(sti)
+    try:
+        with conn:
+            noegle = (skab, data["locker_id"], data["event_id"])
+            cur = conn.execute(
+                "INSERT INTO esp32_journal VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+                (*noegle, data_json, nu),
+            )
+            if cur.rowcount == 1:
+                return True
+            gemt = conn.execute(
+                "SELECT data_json FROM esp32_journal WHERE skab = ? AND locker_id = ? AND event_id = ?",
+                noegle,
+            ).fetchone()
+            if gemt["data_json"] != data_json:
+                raise ValueError("ESP32 genbrugte et event_id med en anden besked")
+            return False
+    finally:
+        conn.close()
 
 
 def er_tilgaengelig(sti: Path) -> bool:

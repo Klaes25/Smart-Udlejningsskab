@@ -17,6 +17,7 @@ LAAGE_STATUS = "laage/status"
 LAAS_STATUS = "laas/status"
 FORBINDELSE_EMNER = ("arduino/forbindelse", "pi/forbindelse")
 EMNER = (KAMERA_RESULTAT, LAAGE_STATUS, LAAS_STATUS, *FORBINDELSE_EMNER)
+ESP32_TELEMETRI = ("status", "state", "climate")
 
 
 class UgyldigBesked(ValueError):

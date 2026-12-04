@@ -12,12 +12,14 @@
 #   /etc/mosquitto/udlaansskab.{passwd,acl}     brugere og topic-rettigheder
 #   /etc/mosquitto/conf.d/udlaansskab.conf      listeners
 #   /etc/udlaansskab/{local-api,kamera}.env     MQTT-login til tjenesterne (0640 root:<bruger>)
+#   /etc/udlaansskab/esp32-mqtt.env            ESP32_LOCKER_ID til begge tjenester
 #   /etc/udlaansskab/esp32-<skab>.txt           MQTT-login til ESP32 (0600, kun root)
 # Passwords genereres tilfældigt og skrives aldrig til terminalen eller loggen.
 set -euo pipefail
 
 MAPPE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SKAB=skab1
+ESP32_ID=01
 BRUGER="${SUDO_USER:-$(id -un)}"
 ROD=""
 PORT_LOKAL=1883
@@ -29,6 +31,7 @@ IPER=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --skab) SKAB="$2"; shift ;;
+    --esp32-id) ESP32_ID="$2"; shift ;;
     --navn) NAVNE+=("$2"); shift ;;
     --ip) IPER+=("$2"); shift ;;
     --bruger) BRUGER="$2"; shift ;;
@@ -46,6 +49,7 @@ fejl() { echo "Fejl: $*" >&2; exit 1; }
 
 # ---------- validering af input (indsættes i konfigurationsfiler) ----------
 [[ "$SKAB" =~ ^[a-z0-9_]{1,32}$ ]] || fejl "--skab må kun indeholde a-z, 0-9 og _ (1-32 tegn)"
+[[ "$ESP32_ID" =~ ^[a-z0-9_]{1,32}$ ]] || fejl "--esp32-id må kun indeholde a-z, 0-9 og _ (1-32 tegn)"
 [[ "$BRUGER" =~ ^[a-z_][a-z0-9_-]*$ && "$BRUGER" != root ]] || fejl "ugyldig eller forbudt tjenestebruger: $BRUGER"
 [[ "$PORT_LOKAL" =~ ^[0-9]{1,5}$ && "$PORT_TLS" =~ ^[0-9]{1,5}$ ]] || fejl "porte skal være tal"
 [[ ${#NAVNE[@]} -gt 0 || ${#IPER[@]} -gt 0 ]] || fejl "angiv mindst én --navn eller --ip, som ESP32 forbinder til"
@@ -149,7 +153,10 @@ ejer root:root 600 "$ESP_FIL"
 ejer root:mosquitto 640 "$PASSWD"
 
 # ---------- konfiguration og ACL ----------
-sed -e "s|@SKAB@|$SKAB|g" "$MAPPE/mosquitto/udlaansskab.acl.in" > "$ETC/mosquitto/udlaansskab.acl"
+printf 'ESP32_LOCKER_ID=%s\n' "$ESP32_ID" > "$UDL/esp32-mqtt.env"
+ejer "root:$BRUGER" 640 "$UDL/esp32-mqtt.env"
+sed -e "s|@SKAB@|$SKAB|g" -e "s|@ESP32_ID@|$ESP32_ID|g" \
+  "$MAPPE/mosquitto/udlaansskab.acl.in" > "$ETC/mosquitto/udlaansskab.acl"
 sed -e "s|@ETC@|$ETC|g" -e "s|@PORT_LOKAL@|$PORT_LOKAL|g" -e "s|@PORT_TLS@|$PORT_TLS|g" \
   "$MAPPE/mosquitto/udlaansskab.conf.in" > "$ETC/mosquitto/conf.d/udlaansskab.conf"
 ejer root:mosquitto 640 "$ETC/mosquitto/udlaansskab.acl"

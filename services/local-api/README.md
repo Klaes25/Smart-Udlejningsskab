@@ -18,7 +18,8 @@ API'et har ingen login. Bind det derfor kun til `127.0.0.1`. Det må ikke ekspon
 | `MQTT_HOST` / `MQTT_PORT` | `localhost` / `1883` | Broker. Ekstern broker kræver `MQTT_TLS=1`. |
 | `MQTT_USERNAME` / `MQTT_PASSWORD` | – | Valgfri MQTT-login. Commit aldrig værdierne. |
 | `MQTT_TLS` / `MQTT_CA_CERT` | – | `MQTT_TLS=1` slår TLS til, evt. med eget CA-certifikat. |
-| `SKAB` | `skab1` | Bruges i topic `udlaansskab/<skab>/…`. |
+| `SKAB` | `skab1` | Skabsnavn til central API og lokale `udlaansskab/<skab>/…`-topics. |
+| `ESP32_LOCKER_ID` | `01` | Firmwarens ID i `locker/<id>/…`. Sættes af brokeropsætningen. |
 | `LOCAL_API_DB` | `data/local_api.db` | SQLite-fil. Ignoreres af Git. |
 | `LOCAL_API_MQTT` | `1` | `0` starter API'et uden MQTT (test). |
 | `CENTRAL_API_URL` | – | Adresse hændelserne sendes til. Tom = ingen afsendelse, hændelserne venter i udbakken. Kræver `https://` (`http://` kun til localhost) og må ikke indeholde login eller query. |
@@ -28,16 +29,9 @@ API'et har ingen login. Bind det derfor kun til `127.0.0.1`. Det må ikke ekspon
 
 ## MQTT
 
-Den fælles aftale står i [docs/MQTT.md](../../docs/MQTT.md). Tjenesten lytter kun på disse topics under `udlaansskab/<skab>/`. Den abonnerer aldrig på `laas/kommando` eller andre kommandoer.
+Tjenesten lytter på `locker/<id>/status`, `state`, `climate` og `event`. Telemetri videresendes til central API med de oprindelige schema 3-felter. Hændelser på `event` journalføres lokalt. Brug de præcise formater og fejltilstande fra [MQTT-aftalen](../../docs/MQTT.md).
 
-| Topic | Forventet besked | Gemmes |
-| --- | --- | --- |
-| `kamera/resultat` | JSON fra kameratjenesten med `anmodning_id` og `status` (`GODKENDT`, `AFVENTER_KONTROL`, `AFVENTER_LAAGE`, `FEJL`) | Én gang pr. `event_id`, eller pr. `anmodning_id` hvis `event_id` mangler |
-| `laage/status` | `{"lukket": true}` | Kun når værdien ændres |
-| `laas/status` | `{"laast": true}`. Feltnavnet er et forslag, der skal bekræftes med Arduino-koden | Kun når værdien ændres |
-| `arduino/forbindelse`, `pi/forbindelse` | Tekst `online` / `offline` | Kun når værdien ændres |
-
-Tjenesten melder selv `backend/forbindelse` = `online`/`offline` (retained, Last Will). Ugyldig JSON, forkerte felter, ukendte topics og beskeder over 4 KB afvises, logges og gemmes ikke.
+De lokale topics `kamera/resultat`, `pi/forbindelse` og `laas/status` bruger `udlaansskab/<skab>/…`. Tjenesten melder selv `backend/forbindelse` som ren tekst `online` eller `offline` med Last Will.
 
 ## API
 
@@ -45,11 +39,11 @@ Tjenesten melder selv `backend/forbindelse` = `online`/`offline` (retained, Last
 | --- | --- |
 | `GET /health` | Status for database og MQTT, plus tællere for modtagne, gemte, dublerede og afviste beskeder. `503` hvis noget fejler. |
 | `GET /haendelser?antal=50` | Seneste hændelser, nyeste først (1-500). |
-| `GET /tilstand` | Seneste værdi for låge, lås og forbindelser. |
+| `GET /tilstand` | Seneste gemte tilstandsværdier pr. emne. |
 
 ## Udbakke (videresendelse)
 
-Alle gemte hændelser får et fast `uuid` og står som ventende i udbakken (`local_api/udbakke.py`), indtil de er sendt til central API. Eksisterende databaser opgraderes automatisk ved start.
+Alle observationer i udbakken får et fast `uuid` og står som ventende i udbakken (`local_api/udbakke.py`), indtil de er sendt til central API. Eksisterende databaser opgraderes automatisk ved start.
 
 | Tilstand | Betydning |
 | --- | --- |
@@ -71,7 +65,7 @@ Authorization: Bearer <CENTRAL_API_TOKEN>
 Content-Type: application/json
 
 {"skab": "skab1", "haendelser": [
-  {"haendelse_uuid": "…", "skab": "skab1", "emne": "laage/status", "data": {"lukket": true}, "modtaget_utc": "2026-11-26T12:00:00+00:00"}
+  {"haendelse_uuid": "…", "skab": "skab1", "emne": "state", "data": {"schema": 3, "locker_id": "01", "boot_id": "0123456789abcdef0123456789abcdef", "door_known": true, "door_closed": true}, "modtaget_utc": "2026-11-26T12:00:00+00:00"}
 ]}
 ```
 

@@ -1,7 +1,8 @@
 import { z } from "zod";
+import { esp32Telemetry } from "./esp32-mqtt.ts";
 
 /** Emner, dashboardet viser som skabets tilstand. */
-export const stateTopics = ["laage/status", "laas/status", "arduino/forbindelse"] as const;
+export const stateTopics = ["status", "state", "laage/status", "laas/status", "arduino/forbindelse"] as const;
 export type StateTopic = (typeof stateTopics)[number];
 
 export interface Reading { data: unknown; observedAt: Date }
@@ -19,6 +20,43 @@ const lock = z.object({ laast: z.boolean() });
 const connection = z.object({ status: z.enum(["online", "offline"]) });
 
 type Format = (date: Date) => string;
+const staleAfterMs = 120_000;
+
+function physical(reading: Reading | undefined, value: boolean | undefined, online: boolean,
+  format: Format, yes: string, no: string): StateLabel {
+  if (!reading || value === undefined) return { label: "Ukendt", tone: "neutral", detail: "Ingen måling" };
+  const text = value ? yes : no;
+  if (!online) return { label: "Ukendt", tone: "neutral", detail: `Sidst målt: ${text}, ${format(reading.observedAt)}` };
+  return { label: text, tone: value ? "green" : "amber", detail: `Målt ${format(reading.observedAt)}` };
+}
+
+function measuredLock(reading: Reading | undefined, online: boolean, format: Format) {
+  return physical(reading, lock.safeParse(reading?.data).data?.laast, online, format, "Låst", "Ulåst");
+}
+
+function describeEsp32State(readings: LatestReadings, format: Format, now: Date) {
+  const status = readings.status;
+  const state = readings.state;
+  const link = esp32Telemetry.status.safeParse(status?.data).data;
+  const locker = esp32Telemetry.state.safeParse(state?.data).data;
+  const fresh = Boolean(link?.online && locker && status && state
+    && locker.locker_id === link.locker_id && locker.boot_id === link.boot_id
+    && state.observedAt >= status.observedAt
+    && now.getTime() - state.observedAt.getTime() <= staleAfterMs);
+  const esp32: StateLabel = link?.online === false && status
+    ? { label: "Offline", tone: "amber", detail: `Siden ${format(status.observedAt)}` }
+    : fresh && status
+      ? { label: "Online", tone: "green", detail: `Siden ${format(status.observedAt)}` }
+      : { label: "Ukendt", tone: "neutral", detail: "Afventer aktuel tilstand fra ESP32" };
+  const door: StateLabel = fresh && state && locker?.door_known
+    ? { label: locker.door_closed ? "Lukket" : "Åben", tone: locker.door_closed ? "green" : "amber",
+      detail: `Målt ${format(state.observedAt)}` }
+    : { label: "Ukendt", tone: "neutral", detail: "Ingen aktuel måling" };
+  const lockReading = readings["laas/status"];
+  const lock = measuredLock(lockReading, Boolean(fresh && lockReading && status
+    && lockReading.observedAt >= status.observedAt), format);
+  return { door, lock, esp32 };
+}
 
 /**
  * Omsætter de seneste observationer til tekst til dashboardet.
@@ -27,7 +65,9 @@ type Format = (date: Date) => string;
  * aktuel, så længe ESP32'en er online. Er den offline eller ukendt, vises tilstanden som ukendt med
  * den sidste måling som oplysning, så en gammel værdi aldrig ser ud som den nuværende.
  */
-export function describeCabinetState(readings: LatestReadings, format: Format) {
+export function describeCabinetState(readings: LatestReadings, format: Format, now = new Date()) {
+  if (readings.status || readings.state) return describeEsp32State(readings, format, now);
+
   const link = readings["arduino/forbindelse"];
   const linkState = link && connection.safeParse(link.data).data?.status;
   const online = linkState === "online";
@@ -36,17 +76,10 @@ export function describeCabinetState(readings: LatestReadings, format: Format) {
     : linkState === "offline" ? { label: "Offline", tone: "amber", detail: `Siden ${format(link!.observedAt)}` }
     : { label: "Ukendt", tone: "neutral", detail: "Ingen melding fra ESP32" };
 
-  function physical(reading: Reading | undefined, parse: (data: unknown) => boolean | undefined, yes: string, no: string, yesTone: StateLabel["tone"]): StateLabel {
-    const value = reading ? parse(reading.data) : undefined;
-    if (value === undefined) return { label: "Ukendt", tone: "neutral", detail: "Ingen måling" };
-    const text = value ? yes : no;
-    if (!online) return { label: "Ukendt", tone: "neutral", detail: `Sidst målt: ${text}, ${format(reading!.observedAt)}` };
-    return { label: text, tone: value ? yesTone : "amber", detail: `Målt ${format(reading!.observedAt)}` };
-  }
-
+  const doorReading = readings["laage/status"];
   return {
-    door: physical(readings["laage/status"], (data) => door.safeParse(data).data?.lukket, "Lukket", "Åben", "green"),
-    lock: physical(readings["laas/status"], (data) => lock.safeParse(data).data?.laast, "Låst", "Ulåst", "green"),
+    door: physical(doorReading, door.safeParse(doorReading?.data).data?.lukket, online, format, "Lukket", "Åben"),
+    lock: measuredLock(readings["laas/status"], online, format),
     esp32,
   };
 }

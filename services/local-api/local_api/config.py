@@ -24,10 +24,13 @@ class Indstillinger:
     central_api_token: str | None = field(default=None, repr=False)
     central_api_ca_cert: str | None = None
     videresend_interval: float = 5.0
+    esp32_locker_id: str = "01"
 
     def __post_init__(self):
-        if not _GYLDIGT_SKAB.match(self.skab):
+        if not _GYLDIGT_SKAB.fullmatch(self.skab):
             raise ValueError("SKAB må kun indeholde a-z, 0-9 og _ (1-32 tegn)")
+        if not _GYLDIGT_SKAB.fullmatch(self.esp32_locker_id):
+            raise ValueError("ESP32_LOCKER_ID må kun indeholde a-z, 0-9 og _ (1-32 tegn)")
         if self.mqtt_host not in LOKALE_VAERTER and not self.mqtt_tls:
             raise ValueError("Ekstern MQTT-broker kræver MQTT_TLS=1 (ukrypteret kun lokalt)")
         if self.central_api_url:
@@ -40,6 +43,10 @@ class Indstillinger:
     @property
     def base_topic(self) -> str:
         return f"udlaansskab/{self.skab}"
+
+    @property
+    def esp32_topic(self) -> str:
+        return f"locker/{self.esp32_locker_id}"
 
     @classmethod
     def fra_miljoe(cls) -> "Indstillinger":
@@ -57,6 +64,7 @@ class Indstillinger:
             central_api_token=os.getenv("CENTRAL_API_TOKEN") or None,
             central_api_ca_cert=os.getenv("CENTRAL_API_CA_CERT") or None,
             videresend_interval=float(os.getenv("VIDERESEND_INTERVAL", "5")),
+            esp32_locker_id=os.getenv("ESP32_LOCKER_ID", "01"),
         )
 
 

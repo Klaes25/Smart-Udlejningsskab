@@ -43,4 +43,22 @@ describe("skabets tilstand på dashboardet", () => {
     expect(state.esp32.label).toBe("Ukendt");
     expect(state.door).toMatchObject({ label: "Ukendt", detail: "Ingen måling" });
   });
+
+  it("bruger ESP32's aktuelle lågemåling og bevarer den særskilte låsemåling", () => {
+    const header = { schema: 3, locker_id: "01", boot_id: "a".repeat(32) };
+    const status = { data: { ...header, online: true }, observedAt: at };
+    const state = { data: { ...header, door_known: true, door_closed: false, lock_ready: true }, observedAt: at };
+    const lock = { data: { laast: true }, observedAt: at };
+    expect(describeCabinetState({ status, state, "laas/status": lock }, format, at))
+      .toMatchObject({ esp32: { label: "Online" }, door: { label: "Åben" }, lock: { label: "Låst" } });
+    expect(describeCabinetState({ status, state }, format, at).lock.label).toBe("Ukendt");
+    const unknown = { ...state, data: { ...state.data, door_known: false } };
+    expect(describeCabinetState({ status, state: unknown }, format, at).door.label).toBe("Ukendt");
+    const oldBoot = { ...state, data: { ...state.data, boot_id: "b".repeat(32) } };
+    expect(describeCabinetState({ status, state: oldBoot }, format, at).door.label).toBe("Ukendt");
+    const later = new Date(at.getTime() + 121_000);
+    expect(describeCabinetState({ status, state }, format, later).door.label).toBe("Ukendt");
+    expect(describeCabinetState({ status: { ...status, data: { ...header, online: false } }, state }, format, at))
+      .toMatchObject({ esp32: { label: "Offline" }, door: { label: "Ukendt" } });
+  });
 });

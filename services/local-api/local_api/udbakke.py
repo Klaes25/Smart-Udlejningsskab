@@ -24,7 +24,7 @@ import random
 import threading
 
 from local_api import database
-from local_api.beskeder import EMNER
+from local_api.beskeder import EMNER, ESP32_TELEMETRI
 
 log = logging.getLogger("local_api.udbakke")
 
@@ -58,7 +58,7 @@ class Kvittering:
 
 def som_besked(r) -> dict:
     """Formatforslag til central API (skal aftales med den webansvarlige)."""
-    if r["emne"] not in EMNER:  # forsvar i dybden: kun aftalte observationer sendes
+    if r["emne"] not in (*EMNER, *ESP32_TELEMETRI):  # Kun observationer, ingen kommandoer.
         raise ValueError(f"Emne må ikke videresendes: {r['emne']}")
     return {
         "haendelse_uuid": r["uuid"],

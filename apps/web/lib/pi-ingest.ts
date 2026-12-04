@@ -3,6 +3,7 @@ import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import type { Database } from "../db/client.ts";
 import { cabinet, cabinetObservation, observationTopics } from "../db/schema.ts";
+import { esp32Telemetry } from "./esp32-mqtt.ts";
 
 // Modtagelse af observationer fra Pi-tjenesten (services/local-api). Alt fra Pi'en er utroværdigt
 // og valideres her, selv om Pi'en allerede har valideret MQTT-beskederne.
@@ -20,6 +21,7 @@ const connection = z.strictObject({ status: z.enum(["online", "offline"]) });
 
 // Spejler services/local-api/local_api/beskeder.py og docs/MQTT.md.
 const dataByTopic = {
+  ...esp32Telemetry,
   "laage/status": z.strictObject({ lukket: z.boolean() }),
   "laas/status": z.strictObject({ laast: z.boolean() }),
   "arduino/forbindelse": connection,

@@ -1,13 +1,4 @@
-"""Arduino-simulation: opfører sig som skabets mikrocontroller på MQTT.
-
-Publicerer (under udlaansskab/<skab>/, QoS 1, retained):
-  laage/status         {"lukket": true/false}
-  laas/status          {"laast": true/false}
-  arduino/forbindelse  "online" / "offline" (Last Will ved nedbrud)
-Lytter på:
-  laas/kommando        forslag til format, se arduino_sim/skab.py
-Svarer på:
-  laas/svar            {"kommando_id", "resultat": "udfoert"/"afvist", "aarsag"} (forslag)
+"""Simulerer SmartLocker_V3 status og state på locker/<id>/.
 
 Start:
   .venv/bin/python -m arduino_sim
@@ -17,9 +8,11 @@ import argparse
 import json
 import logging
 import os
+import re
 import sys
 import threading
 import time
+import uuid
 
 from arduino_sim.skab import Afvist, Skab
 
@@ -36,8 +29,7 @@ HJAELP = """Kommandoer:
   quit      stop pænt og meld 'offline'
 """
 
-# Forløb set fra skabet (udlån og aflevering ser ens ud for Arduinoen). Oplåsningen sker lokalt her;
-# i det rigtige system kommer den som laas/kommando fra backend.
+# Oplåsningen i de simulerede forløb sker lokalt.
 SCENARIER = {
     "udlaan": ["oplaas", "aaben", "luk", "laas"],
     "glemt-luk": ["oplaas", "aaben"],
@@ -49,25 +41,28 @@ class Simulator:
     def __init__(self, args):
         import paho.mqtt.client as mqtt
 
-        self.base = f"udlaansskab/{args.skab}"
+        if not re.fullmatch(r"[a-z0-9_]{1,32}", args.esp32_id):
+            raise SystemExit("Ugyldigt ESP32_LOCKER_ID")
+        self.base = f"locker/{args.esp32_id}"
+        self.header = {"schema": 3, "locker_id": args.esp32_id, "boot_id": uuid.uuid4().hex, "simulated": True}
         self.skab = Skab()
         self.laas = threading.Lock()
         self.auto_laas = args.auto_laas
         self._timer: threading.Timer | None = None
         self.forbundet = threading.Event()
-        self._stopper = False
+        self._stopper = threading.Event()
+        self._heartbeat = threading.Thread(target=self._send_periodisk_tilstand, daemon=True)
 
         if args.host not in LOKALE_VAERTER and os.getenv("MQTT_TLS") != "1":
             raise SystemExit("Ekstern MQTT-broker kræver MQTT_TLS=1 (ukrypteret kun lokalt)")
-        c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"arduino-sim-{args.skab}")
+        c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"arduino-sim-{args.esp32_id}")
         if os.getenv("MQTT_USERNAME"):
             c.username_pw_set(os.getenv("MQTT_USERNAME"), os.getenv("MQTT_PASSWORD"))
         if os.getenv("MQTT_TLS") == "1":
             c.tls_set(ca_certs=os.getenv("MQTT_CA_CERT") or None)
-        c.will_set(self._t("arduino/forbindelse"), "offline", qos=1, retain=True)
+        c.will_set(self._t("status"), self._status(False), qos=1, retain=True)
         c.on_connect = self._paa_forbindelse
         c.on_disconnect = self._paa_afbrydelse
-        c.on_message = self._paa_besked
         self.client = c
         self.host, self.port = args.host, args.port
 
@@ -80,45 +75,30 @@ class Simulator:
             log.error("Broker afviste forbindelsen: %s", reason_code)
             return
         log.info("Forbundet til %s:%s som %s", self.host, self.port, self.base)
-        client.subscribe(self._t("laas/kommando"), qos=1)
-        client.publish(self._t("arduino/forbindelse"), "online", qos=1, retain=True)
+        client.publish(self._t("status"), self._status(True), qos=1, retain=True)
         with self.laas:
             self._publicer_tilstand()
         self.forbundet.set()
 
     def _paa_afbrydelse(self, client, userdata, flags, reason_code, properties):
         self.forbundet.clear()
-        if not self._stopper:
+        if not self._stopper.is_set():
             log.warning("Mistede forbindelsen (%s), prøver igen", reason_code)
 
-    def _paa_besked(self, client, userdata, msg):
-        if not msg.payload:
-            # Tom besked = nogen sletter en retained besked på brokeren. Ikke en kommando.
-            log.debug("Ignorerer tom besked på %s", msg.topic)
-            return
-        with self.laas:
-            try:
-                k = self.skab.udfoer_kommando(msg.payload, retained=msg.retain)
-            except Afvist as fejl:
-                log.warning("Afviste kommando: %s", fejl)
-                self._svar(_kommando_id(msg.payload), "afvist", str(fejl))
-                return
-            log.info("Udførte kommando %s (%s)", k["kommando"], k["kommando_id"])
-            self._svar(k["kommando_id"], "udfoert", None)
-            self._publicer_tilstand()
-
-    def _svar(self, kommando_id, resultat, aarsag):
-        self.client.publish(
-            self._t("laas/svar"),
-            json.dumps({"kommando_id": kommando_id, "resultat": resultat, "aarsag": aarsag}),
-            qos=1,
-        )
+    def _status(self, online: bool) -> str:
+        return json.dumps({**self.header, "online": online})
 
     def _publicer_tilstand(self):
         """Kaldes med self.laas holdt."""
-        self.client.publish(self._t("laage/status"), json.dumps(self.skab.laage_besked()), qos=1, retain=True)
-        self.client.publish(self._t("laas/status"), json.dumps(self.skab.laas_besked()), qos=1, retain=True)
-        self._planlaeg_auto_laas()
+        payload = {**self.header, "door_known": True, "door_closed": self.skab.lukket,
+                   "phase": "idle" if self.skab.lukket else "open", "lock_ready": True}
+        self.client.publish(self._t("state"), json.dumps(payload), qos=1, retain=True)
+
+    def _send_periodisk_tilstand(self):
+        while not self._stopper.wait(5):
+            if self.forbundet.is_set():
+                with self.laas:
+                    self._publicer_tilstand()
 
     def _planlaeg_auto_laas(self):
         if self._timer:
@@ -144,6 +124,7 @@ class Simulator:
                 print(f"  ✗ {fejl}")
                 return False
             self._publicer_tilstand()
+            self._planlaeg_auto_laas()
             print(f"  ✓ {navn}: {self._tilstand_tekst()}")
             return True
 
@@ -155,15 +136,17 @@ class Simulator:
     def start(self):
         self.client.connect_async(self.host, self.port, keepalive=30)
         self.client.loop_start()
+        self._heartbeat.start()
         if not self.forbundet.wait(timeout=10):
             log.warning("Ikke forbundet efter 10 s; prøver fortsat i baggrunden")
 
     def stop(self):
-        self._stopper = True
+        self._stopper.set()
+        self._heartbeat.join()
         if self._timer:
             self._timer.cancel()
         if self.forbundet.is_set():
-            self.client.publish(self._t("arduino/forbindelse"), "offline", qos=1, retain=True).wait_for_publish(timeout=2)
+            self.client.publish(self._t("status"), self._status(False), qos=1, retain=True).wait_for_publish(timeout=2)
         self.client.loop_stop()
         self.client.disconnect()
 
@@ -172,14 +155,6 @@ class Simulator:
         print("  Simulerer nedbrud …", flush=True)
         sys.stdout.flush()
         os._exit(1)
-
-
-def _kommando_id(payload: bytes):
-    try:
-        v = json.loads(payload.decode("utf-8")).get("kommando_id")
-        return v if isinstance(v, str) and len(v) <= 64 else None
-    except Exception:
-        return None
 
 
 def koer_scenario(sim: Simulator, navn: str, pause: float):
@@ -211,7 +186,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(prog="arduino_sim", description="Simulerer skabets Arduino/ESP32 på MQTT.")
     p.add_argument("--host", default=os.getenv("MQTT_HOST", "localhost"))
     p.add_argument("--port", type=int, default=int(os.getenv("MQTT_PORT", "1883")))
-    p.add_argument("--skab", default=os.getenv("SKAB", "skab1"))
+    p.add_argument("--esp32-id", default=os.getenv("ESP32_LOCKER_ID", "01"))
     p.add_argument("--auto-laas", type=float, default=0,
                    help="lås automatisk efter N sekunder, når lågen er lukket og låst op (0 = fra)")
     p.add_argument("--scenario", choices=sorted(SCENARIER), help="kør et fast forløb ved start")

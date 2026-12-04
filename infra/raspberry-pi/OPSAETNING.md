@@ -153,17 +153,19 @@ curl -s 127.0.0.1:8000/health    # status ok, mqtt forbundet
 sudo journalctl -u udlaansskab-local-api | grep -cFf <(sudo sed -n 's/^CENTRAL_API_TOKEN=//p' /etc/udlaansskab/central-api.env)
 ```
 
-Fra en bærbar på `Udlaansskab-skab1` med en kopi af `ca.crt` og ESP32-loginet:
+På en isoleret testbroker bruges en bærbar på skabsnettet med en kopi af `ca.crt` og test-ESP32-login.
 
 ```bash
 openssl s_client -connect 10.0.0.1:8883 -CAfile ca.crt -verify_ip 10.0.0.1 </dev/null | grep "Verify return code"   # 0 (ok)
 curl -m 5 https://1.1.1.1        # skal fejle: skabsnettet har ikke adgang til internettet
 read -rs PW                      # ESP32-passwordet, kommer ikke i historikken
 mosquitto_pub -h 10.0.0.1 -p 8883 --cafile ca.crt -u esp32-skab1 -P "$PW" \
-  -t udlaansskab/skab1/laage/status -q 1 -r -m '{"lukket": true}'
+  -t locker/01/status -q 1 -r -m '{"schema":3,"locker_id":"01","boot_id":"0123456789abcdef0123456789abcdef","online":true,"simulated":true}'
+mosquitto_pub -h 10.0.0.1 -p 8883 --cafile ca.crt -u esp32-skab1 -P "$PW" \
+  -t locker/01/state -q 1 -r -m '{"schema":3,"locker_id":"01","boot_id":"0123456789abcdef0123456789abcdef","door_known":true,"door_closed":true,"simulated":true}'
 ```
 
-Kør `curl -s 127.0.0.1:8000/health` på Pi'en igen. `sendt` i `udbakke` skal være steget med 1, og hændelsen skal kunne ses i dashboardet.
+Kør `curl -s 127.0.0.1:8000/health` på Pi'en igen. `sendt` i `udbakke` stiger for de nye observationer. Dashboardet viser en lukket låge, mens målingen er aktuel.
 
 Genstart til sidst Pi'en, slå USB-tetheringen til, og kontrollér, at alt ovenfor stadig virker uden at du gør andet.
 

@@ -1,12 +1,14 @@
 """MQTT-klient: abonnerer på de aftalte topics og gemmer gyldige beskeder."""
+import json
 import logging
 import threading
 
-from local_api import database
-from local_api.beskeder import EMNER, UgyldigBesked, fortolk
+from local_api import database, esp32
+from local_api.beskeder import KAMERA_RESULTAT, LAAS_STATUS, UgyldigBesked, fortolk
 from local_api.config import Indstillinger
 
 log = logging.getLogger("local_api.mqtt")
+PI_EMNER = (KAMERA_RESULTAT, LAAS_STATUS, "pi/forbindelse")
 
 
 class MqttModtager:
@@ -43,7 +45,10 @@ class MqttModtager:
         self.forbundet = True
         log.info("Forbundet til %s:%s", self.ind.mqtt_host, self.ind.mqtt_port)
         # Abonnér ved hver forbindelse, så det også sker efter genforbindelse.
-        client.subscribe([(f"{self.ind.base_topic}/{emne}", 1) for emne in EMNER])
+        client.subscribe(
+            [(f"{self.ind.base_topic}/{emne}", 1) for emne in PI_EMNER]
+            + [(f"{self.ind.esp32_topic}/{emne}", 1) for emne in esp32.EMNER]
+        )
         client.publish(self.topic_forbindelse, "online", qos=1, retain=True)
 
     def _paa_afbrydelse(self, client, userdata, flags, reason_code, properties):
@@ -53,21 +58,48 @@ class MqttModtager:
 
     def _paa_besked(self, client, userdata, msg):
         self._tael("modtaget")
-        emne = msg.topic.removeprefix(f"{self.ind.base_topic}/")
         try:
-            obs = fortolk(emne, msg.payload)
+            if msg.topic.startswith(f"{self.ind.esp32_topic}/"):
+                emne = msg.topic.removeprefix(f"{self.ind.esp32_topic}/")
+                ny = self._esp32_besked(client, emne, msg)
+            else:
+                emne = msg.topic.removeprefix(f"{self.ind.base_topic}/")
+                if emne not in PI_EMNER or msg.topic != f"{self.ind.base_topic}/{emne}":
+                    raise UgyldigBesked("Ukendt emne")
+                ny = database.gem(self.ind.db_sti, self.ind.skab, fortolk(emne, msg.payload))
         except UgyldigBesked as fejl:
             self._tael("afvist")
             log.warning("Afvist besked på %s: %s", msg.topic, fejl)
             return
-        try:
-            ny = database.gem(self.ind.db_sti, self.ind.skab, obs)
         except Exception:
             self._tael("fejl")
             log.exception("Kunne ikke gemme besked fra %s", msg.topic)
             return
         self._tael("gemt" if ny else "dubletter")
         log.info("%s %s", "Gemt" if ny else "Uændret/dublet", msg.topic)
+
+    def _esp32_besked(self, client, emne: str, msg) -> bool:
+        data = esp32.fortolk(emne, msg.payload, self.ind.esp32_locker_id)
+        if emne != "event":
+            # Retained state kan være fra før et udfald. Vent på den næste levende
+            # state, så dashboardet kan bruge Pi'ens modtaget_utc som friskhed.
+            if emne == "state" and msg.retain:
+                return False
+            return database.gem(
+                self.ind.db_sti, self.ind.skab, esp32.observation(emne, data),
+                forny_efter=60 if emne in ("state", "climate") else None,
+            )
+        if msg.retain:
+            raise UgyldigBesked("ESP32-hændelser må ikke være retained")
+        try:
+            ny = database.journalfoer_esp32(self.ind.db_sti, self.ind.skab, data)
+        except ValueError as fejl:
+            raise UgyldigBesked(str(fejl)) from fejl
+        if data["type"] != "session_confirmed":
+            svar = {felt: data[felt] for felt in ("schema", "locker_id", "boot_id", "event_id")}
+            svar.update(stored=True, committed=False, cloud_synced=False)
+            client.publish(f"{self.ind.esp32_topic}/event/ack", json.dumps(svar), qos=1, retain=False)
+        return ny
 
     def start(self) -> None:
         self.client.connect_async(self.ind.mqtt_host, self.ind.mqtt_port, keepalive=30)
