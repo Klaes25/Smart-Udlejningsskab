@@ -66,7 +66,10 @@ class MqttModtager:
                 emne = msg.topic.removeprefix(f"{self.ind.base_topic}/")
                 if emne not in PI_EMNER or msg.topic != f"{self.ind.base_topic}/{emne}":
                     raise UgyldigBesked("Ukendt emne")
-                ny = database.gem(self.ind.db_sti, self.ind.skab, fortolk(emne, msg.payload))
+                ny = database.gem(
+                    self.ind.db_sti, self.ind.skab, fortolk(emne, msg.payload),
+                    forny_efter_status=emne == LAAS_STATUS and not msg.retain,
+                )
         except UgyldigBesked as fejl:
             self._tael("afvist")
             log.warning("Afvist besked på %s: %s", msg.topic, fejl)
@@ -88,6 +91,7 @@ class MqttModtager:
             return database.gem(
                 self.ind.db_sti, self.ind.skab, esp32.observation(emne, data),
                 forny_efter=60 if emne in ("state", "climate") else None,
+                forny_efter_status=emne == "state",
             )
         if msg.retain:
             raise UgyldigBesked("ESP32-hændelser må ikke være retained")

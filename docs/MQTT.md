@@ -22,7 +22,7 @@ locker/01/state   {"schema":3,"locker_id":"01","boot_id":"0123456789abcdef012345
 locker/01/climate {"schema":3,"locker_id":"01","boot_id":"0123456789abcdef0123456789abcdef","temp_c":22.4,"humidity_pct":55}
 ```
 
-Pi'en gemmer og videresender telemetri med de oprindelige JSON-felter. I den eksisterende HTTPS-kuvert er `emne` suffikset (`status`, `state`, `climate`), og `skab` identificerer installationens token. Journalen ligger i lokal SQLite. For lågen bruges live `state` med samme `locker_id` og `boot_id` som seneste online-status. Ugyldig schema-version, forkert skab, forkert datatype og beskeder over 4 KB afvises. Pi'en videresender en uændret live-tilstand højst én gang pr. minut. Dashboardet viser en lågemåling i op til to minutter, hvis forbindelsen fortsat er online og målingen tilhører den aktuelle opstart.
+Pi'en gemmer og videresender telemetri med de oprindelige JSON-felter. I den eksisterende HTTPS-kuvert er `emne` suffikset (`status`, `state`, `climate`), og `skab` identificerer installationens token. Journalen ligger i lokal SQLite. For lågen bruges live `state` med samme `locker_id` og `boot_id` som seneste online-status. Ugyldig schema-version, forkert skab, forkert datatype og beskeder over 4 KB afvises. Pi'en videresender den første live-måling efter ændret ESP32-status, også hvis værdien er den samme. Under stabil forbindelse videresender den en uændret live-tilstand højst én gang pr. minut. Dashboardet viser en lågemåling i op til to minutter, hvis forbindelsen fortsat er online og målingen tilhører den aktuelle opstart.
 
 ## Lokale tjenester og historiske observationer
 

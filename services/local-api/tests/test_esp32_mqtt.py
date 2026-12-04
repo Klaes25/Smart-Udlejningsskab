@@ -31,6 +31,31 @@ def test_esp32_telemetri_bevarer_payload_i_udbakke(tmp_path):
     client.publish.assert_not_called()
 
 
+def test_genforbindelse_gemmer_foerste_live_laage_og_laas_selv_ved_samme_vaerdi(tmp_path):
+    sti = tmp_path / "test.db"
+    database.opret(sti)
+    modtager = MqttModtager(Indstillinger(db_sti=sti))
+    client = Mock()
+    status = {**HEADER, "online": True}
+    state = {**HEADER, "door_known": True, "door_closed": True}
+    lock = SimpleNamespace(topic="udlaansskab/skab1/laas/status", payload=b'{"laast":true}', retain=False)
+    modtag(modtager, client, "status", status)
+    modtag(modtager, client, "state", state)
+    modtager._paa_besked(client, None, lock)
+    modtag(modtager, client, "status", {**status, "online": False})
+    modtag(modtager, client, "status", status)
+    modtag(modtager, client, "state", state, retained=True)
+    modtager._paa_besked(client, None, SimpleNamespace(**{**vars(lock), "retain": True}))
+    assert len(udbakke.hent_klar(sti)) == 5
+
+    for _ in range(2):
+        modtag(modtager, client, "state", state)
+        modtager._paa_besked(client, None, lock)
+    assert [r["emne"] for r in udbakke.hent_klar(sti)] == [
+        "status", "state", "laas/status", "status", "status", "state", "laas/status",
+    ]
+
+
 def test_esp32_kvitterer_kun_for_gemte_journalhaendelser(tmp_path):
     sti = tmp_path / "test.db"
     database.opret(sti)

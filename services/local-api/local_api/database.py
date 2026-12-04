@@ -72,12 +72,14 @@ def opret(sti: Path) -> None:
         conn.close()
 
 
-def gem(sti: Path, skab: str, obs: Observation, *, forny_efter: int | None = None) -> bool:
+def gem(sti: Path, skab: str, obs: Observation, *, forny_efter: int | None = None,
+        forny_efter_status: bool = False) -> bool:
     """Gem en observation. Returnerer True, hvis den var ny.
 
     Hændelser med samme id gemmes kun én gang. En tilstand gemmes kun som
     hændelse, når værdien ændres, så retained beskeder ved genforbindelse
     ikke giver dubletter. Forny_efter tillader periodiske målinger i sekunder.
+    Forny_efter_status gemmer den første live-måling efter ændret ESP32-status.
     """
     nu = datetime.now(timezone.utc)
     data_json = json.dumps(obs.data, ensure_ascii=False)
@@ -89,9 +91,16 @@ def gem(sti: Path, skab: str, obs: Observation, *, forny_efter: int | None = Non
                     "SELECT vaerdi, opdateret_utc FROM tilstand WHERE skab = ? AND emne = ?", (skab, obs.emne)
                 ).fetchone()
                 if raekke and raekke["vaerdi"] == obs.tilstand:
-                    if forny_efter is None or (
+                    kan_fornys = forny_efter is not None and (
                         nu - datetime.fromisoformat(raekke["opdateret_utc"])
-                    ).total_seconds() < forny_efter:
+                    ).total_seconds() >= forny_efter
+                    if not kan_fornys and forny_efter_status:
+                        status = conn.execute(
+                            "SELECT opdateret_utc FROM tilstand WHERE skab = ? AND emne = 'status'",
+                            (skab,),
+                        ).fetchone()
+                        kan_fornys = status is not None and status["opdateret_utc"] > raekke["opdateret_utc"]
+                    if not kan_fornys:
                         return False
                 conn.execute(
                     "INSERT INTO tilstand (skab, emne, vaerdi, opdateret_utc) VALUES (?, ?, ?, ?) "
