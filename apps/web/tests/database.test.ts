@@ -2,12 +2,16 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { connectDatabase } from "../db/client";
-import { account, cabinet, cabinetObservation, equipment, event, loan, session, user } from "../db/schema";
+import { account, cabinet, cabinetObservation, equipment, event, loan, rfidJob, rfidReceipt, rfidStation, rfidTag, session, user } from "../db/schema";
 import { createAuth } from "../lib/auth";
+import { changeClimateLimits } from "../lib/cabinet-climate";
+import { cabinetClimateHistory, monitorCabinets, pruneMonitoring } from "../lib/cabinet-monitoring";
+import { describeCabinetState } from "../lib/cabinet-state";
 import { changeEquipment, dashboardMetrics, findEquipment, latestCabinetReadings, listCabinets, listEquipment, listEvents, listLoans, listUsers, readData } from "../lib/data";
 import { findCabinetByToken, receiveObservations } from "../lib/pi-ingest";
+import { cancelRfidJob, findRfidStation, pollRfidJob, receiveRfidScan, rfidDashboard, setRfidTagState, startRfidJob } from "../lib/rfid-station";
 import { changeUser } from "../lib/users";
-import { createFirstAdmin, issueCabinetToken, revokeCabinetToken } from "../scripts/ops";
+import { createFirstAdmin, issueCabinetToken, issueStationToken, revokeCabinetToken, revokeStationToken } from "../scripts/ops";
 
 const ownerUrl = process.env.TEST_OWNER_URL;
 const appUrl = process.env.TEST_APP_URL;
@@ -281,6 +285,26 @@ describe.skipIf(!ownerUrl || !appUrl)("isoleret PostgreSQL 17 med migreret tom d
     expect(await receiveObservations(runtime!.db, andetskab!, { skab: "andetskab", haendelser: [{ ...observation(ids[0], "2026-11-28T11:00:00Z"), skab: "andetskab" }] }, now))
       .toEqual({ kind: "ok", receipt: { modtaget: [], afvist: [{ haendelse_uuid: ids[0], aarsag: "Hændelses-id er brugt af et andet skab" }] } });
     expect(await receiveObservations(runtime!.db, andetskab!, batch, now)).toEqual({ kind: "wrong-cabinet" });
+    const header = { schema: 3, locker_id: "01", boot_id: "a".repeat(32) };
+    const native = [
+      { ...observation(randomUUID(), "2026-11-28T11:59:50Z"), emne: "status", data: { ...header, online: true } },
+      { ...observation(randomUUID(), "2026-11-28T11:59:55Z"), emne: "state",
+        data: { ...header, door_known: true, door_closed: false, lock_ready: true } },
+      { ...observation(randomUUID(), "2026-11-28T11:59:56Z"), emne: "climate",
+        data: { ...header, temp_c: 22.5, humidity_pct: 44 } },
+    ];
+    expect(await receiveObservations(runtime!.db, testskab!, { skab: "testskab", haendelser: native }, now))
+      .toEqual({ kind: "ok", receipt: { modtaget: native.map((r) => r.haendelse_uuid), afvist: [] } });
+    const readings = (await latestCabinetReadings(runtime!.db)).get(testskab!.id)!;
+    expect(readings.state?.data).toEqual(native[1].data);
+    expect(describeCabinetState(readings, (date) => date.toISOString(), now))
+      .toMatchObject({ door: { label: "Åben" }, esp32: { label: "Online" } });
+    await receiveObservations(runtime!.db, testskab!, { skab: "testskab", haendelser: [{
+      ...native[1], haendelse_uuid: randomUUID(), modtaget_utc: "2026-11-28T11:59:58Z",
+      data: { ...native[1].data, door_known: false, door_closed: false },
+    }] }, now);
+    const lastDoor = (await monitorCabinets(runtime!.db, now)).find(({ id }) => id === testskab!.id)?.hardware.door;
+    expect(lastDoor).toMatchObject({ label: "Ukendt", detail: expect.stringContaining("Sidst målt: Åben") });
     // Runtime-rollen kan hverken ændre tokens, skabsnavne eller gemte observationer.
     await expect(runtime!.db.update(cabinet).set({ ingestTokenHash: null }).where(eq(cabinet.id, testskab!.id))).rejects.toThrow();
     await expect(runtime!.db.update(cabinet).set({ slug: "andetskab2" }).where(eq(cabinet.id, testskab!.id))).rejects.toThrow();
@@ -309,4 +333,302 @@ describe.skipIf(!ownerUrl || !appUrl)("isoleret PostgreSQL 17 med migreret tom d
     await expect(issueCabinetToken(owner!.db, { slug: "Skab 1" })).rejects.toThrow();
   });
 
+
+  it("gemmer klimahistorik, begrænser retention og logger kun aktuelle tilstandsskift", async () => {
+    const db = runtime!.db;
+    const admin = (await listUsers(db)).find((member) => member.role === "admin" && member.active)!;
+    const token = await issueCabinetToken(owner!.db, { slug: "klimaskab" });
+    const target = (await findCabinetByToken(db, token))!;
+    const now = new Date();
+    const send = async (...haendelser: object[]) => receiveObservations(db, target, { skab: target.slug, haendelser }, now);
+    const sample = (seconds: number, temp_c: number, humidity_pct = 43) => ({
+      haendelse_uuid: randomUUID(), emne: "climate", skab: target.slug,
+      modtaget_utc: new Date(+now - seconds * 1000).toISOString(),
+      data: { schema: 3, locker_id: "01", boot_id: "a".repeat(32), temp_c, humidity_pct,
+        sample_unix_s: Math.floor((+now - seconds * 1000) / 1000) },
+    });
+    const levels = async () => (await monitorCabinets(db, now)).find(({ id }) => id === target.id)!;
+    const audit = () => db.select().from(event).where(eq(event.objectId, target.id));
+
+    expect((await levels()).climate).toBeNull();
+    expect((await cabinetClimateHistory(db, target.id, "hour", now)).points).toEqual([]);
+    const critical = sample(70, 42);
+    await send(critical);
+    await send(critical);
+    await send(sample(50, 39.5)); // forbliver kritisk med 1 °C hysterese
+    // Pi-tid ligger efter den nyeste måling, men sensorens måletid ligger før.
+    await send({ ...sample(60, 22), modtaget_utc: new Date(+now - 1000).toISOString() });
+    expect((await levels()).climate?.temperature).toMatchObject({ value: 39.5, level: "critical" });
+    expect((await audit()).map((r) => r.type)).toEqual(["cabinet_climate_changed"]);
+    await send(sample(40, 39));
+    expect((await levels()).climate?.temperature.level).toBe("warning");
+    const result = await cabinetClimateHistory(db, target.id, "hour", now);
+    expect(result.temperature).toEqual({ min: 22, max: 42, avg: (42 + 39.5 + 22 + 39) / 4 });
+    expect(result.humidity).toEqual({ min: 43, max: 43, avg: 43 });
+    expect((await monitorCabinets(db, new Date(+now + 120_000))).find(({ id }) => id === target.id)?.climate?.stale)
+      .toBe(true);
+    await expect(changeClimateLimits(db, { id: borrowerId, role: "borrower" }, target.id, {})).rejects.toThrow();
+    await expect(changeClimateLimits(db, admin, target.id, { tempWarning: 50, tempCritical: 40,
+      humidityWarning: 65, humidityCritical: 80 })).rejects.toThrow();
+    const limits = { tempWarning: 48, tempCritical: 50, humidityWarning: 65, humidityCritical: 80 };
+    await changeClimateLimits(db, admin, target.id, limits, now);
+    await changeClimateLimits(db, admin, target.id, limits, now);
+    expect((await levels()).climate?.temperature.level).toBe("normal");
+    const activities = await audit();
+    expect(activities.filter((r) => r.type === "cabinet_thresholds_updated")).toMatchObject([{ userId: admin.id }]);
+    expect(activities.filter((r) => r.type === "cabinet_climate_changed")).toHaveLength(3);
+
+    await owner!.db.insert(cabinetObservation).values({ id: randomUUID(), cabinetId: target.id, topic: "climate",
+      data: critical.data, observedAt: new Date(+now - 91 * 86_400_000) });
+    await expect(pruneMonitoring(db)).rejects.toThrow();
+    expect(await pruneMonitoring(owner!.db)).toBeGreaterThanOrEqual(1);
+    expect((await cabinetClimateHistory(db, target.id, "week", now)).temperature).toEqual(result.temperature);
+  });
+
+
+  it("afgrænser heartbeat med Azure-tid og behandler klimabatches i præcis målerækkefølge", async () => {
+    const db = runtime!.db;
+    const admin = (await listUsers(db)).find((member) => member.role === "admin" && member.active)!;
+    const token = await issueCabinetToken(owner!.db, { slug: "vantid" });
+    const target = (await findCabinetByToken(db, token))!;
+    const now = new Date();
+    const prefix = new Date(+now - 1000).toISOString().slice(0, -5);
+    const climate = (micros: string, temp_c: number) => ({
+      haendelse_uuid: randomUUID(), emne: "climate", skab: target.slug,
+      modtaget_utc: `${prefix}.${micros}Z`,
+      data: { schema: 3, locker_id: "01", boot_id: "a".repeat(32), temp_c, humidity_pct: 43 },
+    });
+    const first = climate("123100", 42);
+    const next = climate("123300", 39);
+    const heartbeat = { haendelse_uuid: randomUUID(), skab: target.slug, emne: "pi/heartbeat", data: {},
+      modtaget_utc: new Date(+now + 45_000).toISOString() };
+    const send = async (...haendelser: object[]) => receiveObservations(db, target, { skab: target.slug, haendelser }, now);
+    await changeClimateLimits(db, admin, target.id, { tempWarning: 31, tempCritical: 40,
+      humidityWarning: 65, humidityCritical: 80 }, now);
+    const before = (await monitorCabinets(db, now)).find(({ id }) => id === target.id)!;
+    expect(before.climate).toBeNull();
+    expect(before.limits.tempWarning).toBe(31);
+    expect(before.hardware).toMatchObject({ esp32: { label: "Ukendt" }, pi: { label: "Ukendt" } });
+    await send(heartbeat, first, { ...first, data: { ...first.data, temp_c: 22 } });
+    await send(next, climate("123200", 41));
+    const read = async (when: Date) => (await monitorCabinets(db, when)).find(({ id }) => id === target.id)!;
+    const current = await read(now);
+    expect(current.lastContact).toBe(now.toISOString());
+    expect(current.climate?.temperature).toMatchObject({ value: 39, level: "warning" });
+    expect((await read(new Date(+now + 90_001))).hardware.pi.label).toBe("Offline");
+    expect(await db.select().from(event).where(eq(event.objectId, target.id))).toHaveLength(3);
+  });
+
+  describe("RFID-registrering", () => {
+    const key = randomBytes(32).toString("hex");
+
+    async function fixture() {
+      const suffix = randomBytes(5).toString("hex");
+      const [administrator, first, second] = await owner!.db.insert(user).values([
+        { role: "admin", name: "Stationsadmin", email: `${suffix}-admin@example.test` },
+        { name: "Testlåner", email: `${suffix}-1@example.test` },
+        { name: "Testlåner", email: `${suffix}-2@example.test` },
+      ]).returning({ id: user.id, role: user.role });
+      const db = runtime!.db;
+      const station = `rfid-${suffix}`;
+      const other = `reserve-${suffix}`;
+      const token = await issueStationToken(owner!.db, station);
+      const otherToken = await issueStationToken(owner!.db, other);
+      const start = (id: string) => startRfidJob(db, administrator, id, station, key);
+      const poll = () => pollRfidJob(db, token, station);
+      async function scan() {
+        const job = await poll();
+        if (job.status !== 200) throw new Error("Der er ingen afventende registrering");
+        return {
+          station_id: station, session_id: job.body.session_id, scan_id: randomBytes(16).toString("hex"),
+          uid: randomBytes(7).toString("hex").toUpperCase().match(/../g)!.join(":"),
+        };
+      }
+      const expire = (id: string) => owner!.db.update(rfidJob).set({
+        createdAt: new Date(Date.now() - 90_000), expiresAt: new Date(Date.now() - 30_000),
+      }).where(eq(rfidJob.id, id));
+      return { db, administrator, first, second, station, other, token, otherToken, start, poll, scan, expire };
+    }
+
+    it("gemmer en RFID-registrering og en klimaalarm samtidigt med adskilte tjenestetokens", async () => {
+      const { db, token: stationToken, first, start, scan } = await fixture();
+      const slug = "samdrift";
+      const piToken = await issueCabinetToken(owner!.db, { slug });
+      const cabinetOwner = (await findCabinetByToken(db, piToken))!;
+      const now = new Date();
+      await start(first.id);
+      const submission = await scan();
+      expect(await findCabinetByToken(db, stationToken)).toBeNull();
+      expect(await receiveRfidScan(db, piToken, submission, key)).toEqual({ status: 401 });
+      const [registered, ingested] = await Promise.all([
+        receiveRfidScan(db, stationToken, submission, key),
+        receiveObservations(db, cabinetOwner, { skab: slug, haendelser: [{
+          haendelse_uuid: randomUUID(), skab: slug, emne: "climate", modtaget_utc: now.toISOString(),
+          data: { schema: 3, locker_id: "01", boot_id: "a".repeat(32), temp_c: 41, humidity_pct: 43 },
+        }] }, now),
+      ]);
+      expect(registered).toMatchObject({ status: 200, body: { status: "linked" } });
+      expect(ingested).toMatchObject({ kind: "ok", receipt: { afvist: [] } });
+      expect((await listEvents(db)).map((row) => row.type)).toEqual(expect.arrayContaining(["rfid_enrollment", "cabinet_climate_changed"]));
+      expect((await monitorCabinets(db)).find((item) => item.id === cabinetOwner.id)?.climate?.temperature.level).toBe("critical");
+    });
+
+    it("isolerer stationstokens og håndhæver rotation og spærring", async () => {
+      const { db, station, token, other, first, start, poll } = await fixture();
+      expect(await poll()).toEqual({ status: 204 });
+      expect(await pollRfidJob(db, token, other)).toEqual({ status: 403 });
+      expect(await pollRfidJob(db, "0".repeat(43), station)).toEqual({ status: 401 });
+      await expect(issueStationToken(owner!.db, station)).rejects.toThrow("allerede");
+      await start(first.id);
+      const rotated = await issueStationToken(owner!.db, station, "rotate");
+      expect(await findRfidStation(db, token)).toBeUndefined();
+      expect(await findRfidStation(db, rotated)).toBe(station);
+      expect(await pollRfidJob(db, rotated, station)).toMatchObject({ status: 200 });
+      await revokeStationToken(owner!.db, station);
+      expect(await pollRfidJob(db, rotated, station)).toEqual({ status: 401 });
+      expect((await rfidDashboard(db, first.id)).job?.state).toBe("cancelled");
+      const renewed = await issueStationToken(owner!.db, station);
+      expect(await pollRfidJob(db, renewed, station)).toEqual({ status: 204 });
+      await expect(db.update(rfidStation).set({ tokenHash: null })).rejects.toThrow();
+      expect((await listEvents(db)).filter((row) => row.type === "rfid_station_token" && row.description.endsWith(`(${station})`)))
+        .toHaveLength(4);
+    });
+
+    it("serialiserer oprettelse og forskellige scans og genafspiller en tabt kvittering efter udløb", async () => {
+      const { db, station, other, token, otherToken, administrator, first, second, poll, scan, expire } = await fixture();
+      const creations = await Promise.allSettled([
+        startRfidJob(db, administrator, first.id, station, key),
+        startRfidJob(db, administrator, second.id, station, key),
+      ]);
+      expect(creations.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+      const winner = creations[0].status === "fulfilled" ? first : second;
+      await expect(startRfidJob(db, administrator, winner.id, other, key)).rejects.toThrow("allerede");
+      const pending = await poll();
+      expect(pending.status).toBe(200);
+      if (pending.status !== 200) throw new Error("Der er ingen afventende registrering");
+      expect(pending.body).toMatchObject({ status: "pending", station_id: station, user_label: "Valgt bruger" });
+      expect(Number.isInteger(pending.body.expires_at)).toBe(true);
+      expect(pending.body.expires_at - Math.floor(Date.now() / 1_000)).toBeGreaterThan(0);
+      expect(pending.body.expires_at - Math.floor(Date.now() / 1_000)).toBeLessThanOrEqual(60);
+      const original = await scan();
+      const competing = { ...original, scan_id: randomBytes(16).toString("hex") };
+      expect(await receiveRfidScan(db, otherToken, original, key)).toEqual({ status: 403 });
+      expect(await receiveRfidScan(db, otherToken, { ...original, station_id: other }, key)).toEqual({ status: 403 });
+      const [a, b] = await Promise.all([receiveRfidScan(db, token, original, key), receiveRfidScan(db, token, competing, key)]);
+      const accepted = a.status === 200 ? original : competing;
+      const rejected = a.status === 200 ? competing : original;
+      const linked = { status: 200, body: { ...accepted, status: "linked" } };
+      const settled = {
+        status: 409, body: { ...rejected, status: "rejected", final: true, reason: "session_completed" },
+      };
+      expect([a, b]).toEqual(a.status === 200 ? [linked, settled] : [settled, linked]);
+      await expire(original.session_id);
+      expect(await Promise.all([receiveRfidScan(db, token, accepted, key), receiveRfidScan(db, token, accepted, key)]))
+        .toEqual([linked, linked]);
+      expect(await receiveRfidScan(db, token, rejected, key)).toEqual(settled);
+      expect(await receiveRfidScan(db, token, { ...accepted, uid: "11:22:33:44" }, key)).toEqual({ status: 409 });
+      expect(await receiveRfidScan(db, token, { ...accepted, session_id: randomUUID() }, key)).toEqual({ status: 409 });
+      expect(await receiveRfidScan(db, otherToken, { ...accepted, station_id: other }, key)).toEqual({ status: 403 });
+      expect(await poll()).toEqual({ status: 204 });
+      expect(await db.select().from(rfidReceipt).where(eq(rfidReceipt.jobId, original.session_id))).toHaveLength(2);
+      const [tag] = await db.select().from(rfidTag).where(eq(rfidTag.userId, winner.id));
+      expect(tag.digest).toMatch(/^[a-f0-9]{64}$/);
+      expect(tag.digest).not.toContain(accepted.uid);
+      const audit = (await listEvents(db)).filter((row) => row.description.includes(original.session_id));
+      expect(audit).toHaveLength(3);
+      expect(audit.filter((row) => row.description.includes("RFID-brik tilknyttet via station"))).toHaveLength(1);
+      expect(audit.every((row) => !row.description.includes(accepted.uid))).toBe(true);
+      await expect(db.delete(rfidReceipt).where(eq(rfidReceipt.scanId, accepted.scan_id))).rejects.toThrow();
+      await expect(owner!.db.update(rfidReceipt).set({ uidDigest: "a".repeat(64) })
+        .where(eq(rfidReceipt.scanId, accepted.scan_id))).rejects.toThrow();
+      await expect(startRfidJob(db, administrator, winner.id === first.id ? second.id : first.id, station, "x".repeat(64)))
+        .rejects.toThrow("matcher ikke");
+    });
+
+    it("forhindrer genbrug af aktive, karantæneramte og tilbagekaldte UID'er", async () => {
+      const { db, administrator, first, second, token, start, scan } = await fixture();
+      await start(first.id);
+      const original = await scan();
+      expect(await receiveRfidScan(db, token, original, key)).toMatchObject({ status: 200 });
+      const [tag] = await db.select().from(rfidTag).where(eq(rfidTag.userId, first.id));
+      await expect(start(first.id)).rejects.toThrow("allerede");
+      for (const state of ["active", "quarantined", "revoked"] as const) {
+        if (state !== "active") await setRfidTagState(db, administrator, first.id, tag.id, state);
+        await start(second.id);
+        const duplicate = { ...await scan(), uid: original.uid };
+        const response = { status: 409, body: { ...duplicate, status: "rejected", final: true, reason: "card_unavailable" } };
+        expect(await receiveRfidScan(db, token, duplicate, key)).toEqual(response);
+        expect(await receiveRfidScan(db, token, duplicate, key)).toEqual(response);
+        expect((await rfidDashboard(db, second.id)).job).toMatchObject({ state: "cancelled", rejection: "card_unavailable" });
+      }
+      expect(await db.select().from(rfidTag).where(eq(rfidTag.digest, tag.digest)))
+        .toEqual([expect.objectContaining({ userId: first.id, state: "revoked" })]);
+      await expect(owner!.db.update(rfidTag).set({ userId: second.id }).where(eq(rfidTag.id, tag.id))).rejects.toThrow();
+      await expect(db.update(rfidTag).set({ state: "active" }).where(eq(rfidTag.id, tag.id))).rejects.toThrow();
+      expect((await listEvents(db)).filter((row) => row.type === "rfid_card_state" && row.description.includes(tag.id)))
+        .toHaveLength(2);
+    });
+
+    it("gemmer endelige afvisninger for udløb, annullering og inaktiv låner", async () => {
+      const { db, administrator, first, second, token, start, poll, scan, expire } = await fixture();
+      await start(first.id);
+      const expired = await scan();
+      await expire(expired.session_id);
+      expect(await poll()).toEqual({ status: 204 });
+      const assertFinal = async (item: typeof expired, reason: string) => {
+        const expected = { status: 410, body: { ...item, status: "rejected", final: true, reason } };
+        expect(await receiveRfidScan(db, token, item, key)).toEqual(expected);
+        expect(await receiveRfidScan(db, token, item, key)).toEqual(expected);
+        expect(await db.select().from(rfidReceipt).where(eq(rfidReceipt.scanId, item.scan_id)))
+          .toEqual([expect.objectContaining({ reason })]);
+      };
+      await assertFinal(expired, "session_expired");
+      expect((await rfidDashboard(db, first.id)).job?.state).toBe("expired");
+
+      await start(first.id);
+      const cancelled = await scan();
+      await cancelRfidJob(db, administrator, first.id, cancelled.session_id);
+      await assertFinal(cancelled, "session_cancelled");
+
+      await start(second.id);
+      const inactive = await scan();
+      await changeUser(db, administrator, { kind: "deactivate", id: second.id });
+      await assertFinal(inactive, "user_inactive");
+      await expect(start(second.id)).rejects.toThrow("aktiv låner");
+      await changeUser(db, administrator, { kind: "activate", id: second.id });
+      await assertFinal(inactive, "user_inactive");
+    });
+
+    it("ruller brik, session og kvittering tilbage hvis auditindsættelse fejler", async () => {
+      const { db, first, token, start, scan } = await fixture();
+      await start(first.id);
+      const original = await scan();
+      const raw = owner!.db;
+      await raw.execute(sql`alter table events add constraint test_rfid_audit_failure
+        check (description not like 'RFID-brik tilknyttet via station%') not valid`);
+      try {
+        await expect(receiveRfidScan(db, token, original, key)).rejects.toThrow();
+        expect((await rfidDashboard(db, first.id)).job?.state).toBe("pending");
+        expect(await db.select().from(rfidTag).where(eq(rfidTag.userId, first.id))).toHaveLength(0);
+        expect(await db.select().from(rfidReceipt).where(eq(rfidReceipt.scanId, original.scan_id))).toHaveLength(0);
+      } finally {
+        await raw.execute(sql`alter table events drop constraint test_rfid_audit_failure`);
+      }
+      expect(await receiveRfidScan(db, token, original, key)).toMatchObject({ status: 200 });
+      expect((await rfidDashboard(db, first.id)).job?.state).toBe("completed");
+    });
+
+    it("kræver en aktiv administrator og binder annullering til brugeren", async () => {
+      const { db, administrator, first, second, station, start, scan } = await fixture();
+      await expect(startRfidJob(db, null, first.id, station, key)).rejects.toThrow();
+      await expect(startRfidJob(db, first, first.id, station, key)).rejects.toThrow();
+      await start(first.id);
+      const pending = await scan();
+      await expect(cancelRfidJob(db, administrator, second.id, pending.session_id)).rejects.toThrow();
+      await owner!.db.update(user).set({ active: false }).where(eq(user.id, administrator.id));
+      await expect(cancelRfidJob(db, administrator, first.id, pending.session_id)).rejects.toThrow();
+      await expect(setRfidTagState(db, administrator, first.id, randomUUID(), "revoked")).rejects.toThrow();
+      expect((await rfidDashboard(db, first.id)).job?.state).toBe("pending");
+    });
+  });
 });

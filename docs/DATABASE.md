@@ -28,7 +28,7 @@ Skift af adgangskoder til eksisterende databasevolumener kræver en særskilt Po
 
 `0002_user_administration` er fremadrettet. Eksisterende konti arver `active = true`, mens UUID'er, credentials, sessioner og fremmednøgler bevares. Nye audittyper dækker oprettelse, redigering, aktivering og deaktivering. Kontomutationer og audit gemmes samlet. Deaktivering sletter også sessioner i transaktionen. Et triggercheck på sessionsindsættelse tager en delt lås på brugerrækken for at koordinere med en samtidig statusændring. Administrator-bootstrap og brugeradministration bruger samme transaktionslås omkring kontoskift og kontrol af sidste aktive administrator.
 
-En fremtidig briktilknytning kan ligge i en separat tabel med fremmednøgle til `users.id` og databasehåndhævet entydighed for aktive tilknytninger. En senere autorisationskontrol skal kontrollere både tilknytning, kontoens aktivstatus og den konkrete adgangspolitik. Navn og e-mail kan ændres uden at ændre brugerens UUID eller påvirke en tilknytning.
+Briktilknytning refererer til `users.id`. Navn og e-mail kan ændres uden at ændre brugerens UUID eller påvirke tilknytningen. Deaktivering lukker også kontoens afventende registreringer i samme transaktion. Fysisk adgang kræver en separat autorisationskontrol af både tilknytning, konto og adgangspolitik.
 
 Før en opgraderet app startes i et eksisterende miljø, skal en ejer autorisere opgraderingen, sikre en backup og køre migrationen med den separate `ops`-forbindelse fra samme version som webappen. Undgå gammel webkode under skiftet, så aktive sessioner og kontostatus håndhæves af samme version.
 
@@ -55,3 +55,44 @@ Bevar rettigheder i både dump og gendannelse. Den friske Compose-instans oprett
 ## Isolerede databasetests
 
 Kør en særskilt Compose-instans eller PostgreSQL 17-testserver med migrationshistorik og tomme domænetabeller. Ved lokal Vitest kan en midlertidig Compose-overstyring publicere databaseporten på IPv4-loopback i den isolerede instans. Eksportér `TEST_OWNER_URL` og `TEST_APP_URL` til den instans og kør `npm test` fra `apps/web`. Testen afviser en database med eksisterende bruger-, beholdnings- eller hændelsesdata og skriver egne testposter. Brug altid et særskilt testvolumen.
+
+
+## Skabsovervågning og retention
+
+Migration `0005_cabinet_monitoring` genbruger `cabinet_observations` og emnet `climate` fra 0004. Den tilføjer et separat heartbeat-emne, skabets forventede firmware-ID, konfigurerbare klimagrænser og den senest beregnede alarmtilstand. Et sammensat indeks på skab, emne og måletid understøtter seneste observation og historik. Modtagetid og UUID giver deterministisk sortering ved ens måletid. Et separat indeks understøtter retention.
+
+Dashboardets grafer viser gennemsnit i intervaller på 1, 5 eller 30 minutter for henholdsvis 1 time, 24 timer og 7 dage. Tomme intervaller giver huller. Minimum, maksimum og gennemsnit beregnes over alle faktiske observationer i perioden. Forsinkede målinger bevares i historikken. Alarmovergange beregnes kun for aktuelle målinger nyere end den hidtil seneste måling. Grænser og tilstandsskift gemmes i den eksisterende auditlog.
+
+Planlæg daglig kørsel af `docker compose --profile ops run --rm ops prune-monitoring` efter aftale med driftsansvarlig. Kommandoen bruger databaseejeren, sletter i portioner og beholder seneste observation pr. skab og emne samt seneste kendte lågemåling. Klimahistorikken har 90 dages retention. Periodiske `state`-observationer og heartbeats har 7 dages retention. Auditlog og øvrige observationstyper berøres ikke. På Pi ryddes afsluttede klima- og state-poster efter 7 dage. Ventende poster bevares ved udfald.
+
+## RFID-registreringsstation
+
+Migration `0006_rfid_station` følger `0005_cabinet_monitoring`. Den tilføjer
+stationer med SHA-256-tokenhash, registreringssessioner, briktilknytninger,
+uforanderlige scan-kvitteringer og et fingeraftryk af serverens UID-nøgle.
+Sessioner refererer til den valgte låners UUID og administratorens UUID.
+Delvise unikke indekser begrænser afventende sessioner til én pr. station
+og pr. låner. Databaseconstraints begrænser vinduet til 60 sekunder.
+Udløb håndhæves ved opslag, og udløbet status gemmes ved relevante efterfølgende
+mutationer. En scanning kan afslutte sessionen højst én gang.
+
+Brikkens kanoniske UID repræsenteres af et globalt unikt HMAC-digest.
+Den oprindelige låner og digest kan ikke ændres. Karantæne og tilbagekaldelse
+bevarer posten. En session kan have flere afviste scans, men kun én
+link-kvittering. Scan-ID'et er globalt unikt. Scanresultat og auditpost
+committes med en eventuel brik og statusændring.
+
+Ejeren udsteder, roterer og spærrer stationstokens. Runtime kan læse
+nødvendige felter, indsætte brik, session, nøglefingeraftryk og kvittering
+med kolonnegrants samt opdatere sessionens og brikkens status. Den kan
+hverken ændre tokens eller slette RFID-poster. En trigger afviser ændring
+eller sletning af scan-kvitteringer. Den additivt ændrede audit-enum
+indeholder `rfid_enrollment`, `rfid_card_state` og `rfid_station_token`.
+[RFID API og drift](RFID_API.md)
+
+
+## Migrationslinje for samlet staging
+
+Den eksisterende `0004_esp32_observations` ligger før `0005_cabinet_monitoring`. RFID-bidraget fra `6a4fd1b` følger som `0006_rfid_station` med uændret SQL fra bidraget og et nyt snapshot. Den fremskrevne linje bevarer SQL, snapshots og journalposter gennem 0005. Et read-only opslag bekræftede 0004_esp32 på den eksisterende Azure-staging.
+
+`ops verify-migrations` sammenholder tidsstempler og SHA-256-hashes med den versionsstyrede migrationshistorik. `ops migrate` foretager samme kontrol før første migrationsskrivning. Den afviser databaser, som allerede har anvendt en alternativ RFID-0004. Reconciliér en sådan installation fremadrettet på en gendannet kopi, før den indgår i en udrulning. [Azure-staging](AZURE_STAGED_ROLLOUT.md)

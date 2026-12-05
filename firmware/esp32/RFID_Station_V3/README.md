@@ -50,9 +50,13 @@ Tom CA og tydelige eksempelværdier afvises ved opstart. HTTPS aktiveres først,
 
 Gem ikke `Secrets.h` i Git. Tokenet ligger i firmware og kan ikke betragtes som sikkert imod en person med fuld fysisk adgang til ESP32'en; brug begrænsede rettigheder og mulighed for rotation. Der konfigureres ikke automatisk secure boot eller flashkryptering i denne prototype.
 
+Backendens dokumentation beskriver stationsprovisionering, aktiv
+Azure-origin, kvitteringer og den fælles fysiske prøve.
+[RFID API og drift](../../../docs/RFID_API.md)
+
 ## Daglig brug
 
-1. Administrator vælger/opretter brugeren i dashboardet og trykker **Tilknyt nøglebrik** ved den rigtige station.
+1. Administrator vælger/opretter brugeren i dashboardet og trykker **Tilknyt nøglebrik**, vælger station og starter registreringen.
 2. Backend opretter en kort session, som binder bruger og station sammen.
 3. Stationen henter normalt afventende jobs med cirka 2 sekunders interval, når den er ledig og online.
 4. Fjern alle brikker fra læseren, og vis derefter én brik. En brik, der allerede ligger på læseren, accepteres først, efter den er fjernet og vist igen.

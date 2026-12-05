@@ -58,6 +58,7 @@ test.describe.serial("administrator og låner", () => {
     await expect(page.getByText("E2E USB-stik")).toBeVisible();
     await expect(page.getByRole("link", { name: "Administration" })).toHaveCount(0);
 
+    expect((await page.request.get("/api/admin/skabe")).status()).toBe(403);
     await page.goto("/admin");
     await expect(page).toHaveURL(/\/bruger$/);
     await page.goto("/admin/brugere");

@@ -73,3 +73,14 @@ npx playwright show-report                     # rapport ved fejl
 ```
 
 Kræver Docker og imaget `postgres:17-bookworm`. Testene kan ikke køres mod en database med driftsdata: konfigurationen afviser at starte uden scriptet.
+
+## RFID-registreringsstation
+
+Personale kan oprette en låner, vælge en RFID-station og knytte en brik til
+kontoen i dashboardet. ESP32-stationen henter jobbet og sender brikkens UID til
+webappen over HTTPS. Følg [klargøring og API-kontrakt](docs/RFID_API.md) for
+databaseopgradering, stationsnøgle og afprøvning.
+
+Skabsovervågning, fysisk test og migrationsrækkefølge er beskrevet i den tekniske rapport. [Skabsovervågning](docs/CABINET_MONITORING.md)
+
+Forberedt udrulning af skabsovervågning og RFID følger de særskilte runbooks. [Azure-staging](docs/AZURE_STAGED_ROLLOUT.md) · [Pi-opdatering til Rinus](docs/Pi_UPDATE_RINUS.md)

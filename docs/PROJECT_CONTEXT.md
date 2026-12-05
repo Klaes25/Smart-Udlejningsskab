@@ -20,7 +20,7 @@ Iteration 1 byggede de første sider med demonstrationsdata. Den efterfølgende 
 
 Administratoren opretter lånerkonti på `/admin/brugere`, søger på navn og e-mail og åbner en konto for at redigere profil eller ændre status. Dashboardet bruger Better Auths eksisterende e-mail-login. Administratoren genererer adgangskoden i en adgangskodeadministrator og udleverer den fortroligt. Deaktivering kræver bekræftelse, forhindrer nyt login og afslutter eksisterende sessioner. Brugeroprettelse, profilændringer og statusskift logges i samme transaktion som dataændringen. [Sikkerhed](SECURITY.md)
 
-Migration `0002_user_administration` giver eksisterende konti aktivstatus som standard og bevarer deres UUID og relationer. RFID/NFC afventer en senere iteration. En fremtidig briktilknytning kan referere til UUID fra en separat tabel. [Datamodel og migration](DATABASE.md)
+Migration `0002_user_administration` giver eksisterende konti aktivstatus som standard og bevarer deres UUID og relationer. Administrationsområdet kan starte en brikregistrering på den separate ESP32-station. Jobs, brikstatus og kvitteringer gemmes i PostgreSQL, og stationen bruger sin egen tjenesteidentitet. [Datamodel og migration](DATABASE.md)
 
 ## Samarbejde om web, Raspberry Pi og ESP32
 
@@ -121,6 +121,45 @@ Kontroller den 26. november på en udviklingsmaskine med Mosquitto 2.1.2 og kun 
 ## PWA og Android-app · 1. december 2026
 
 Webappen har et webmanifest og ikoner, så den kan føjes til startskærmen. Der er ingen service worker, og appen virker ikke offline. [`apps/android/`](../apps/android/README.md) indeholder Bubblewrap-konfigurationen til en Android-app (TWA), der åbner webappen. Appen peger på Azure-instansen på port 8443. En signeret APK er bygget og verificeret, men ingen del er afprøvet på en telefon. Bindingen til domænet kræver, at denne gren er deployet, og at `ANDROID_PACKAGE_NAME` og `ANDROID_CERT_SHA256` er sat på serveren.
+
+## RFID-registreringsstation · 2. december 2026
+
+En aktiv administrator kan vælge en aktiv låner, starte en registrering
+på personalets station, følge nedtællingen eller annullere. Stationen
+henter jobbet og afleverer sit NVS-scan over HTTPS. Dashboardet viser
+tilknytning efter databasecommit. Karantæne og permanent tilbagekaldelse
+bevarer brikkens tilknytning og historik. Stationsidentitet, Pi-token og
+brugerlogin administreres separat. Der er ingen integration til oplåsning.
+[API-kontrakt, udrulning og fysisk prøve](RFID_API.md)
+
+Kontrol på Node.js 22.23.5 og isoleret PostgreSQL 17: 76 Vitest-tests
+bestod med database, 57 bestod i standardkørslen og 19 blev sprunget over
+uden database. `security-check.sh` bestod på en frisk database og ved
+opgradering fra 0003 med eksisterende testkonto og udlån. Kontrollen kørte
+både eksisterende webprøver og RFID-kald mod et produktionsbuild.
+Typecheck, lint, produktionsbuild, ops-build, Drizzle-kontrol og
+Docker-build samt Compose-validering bestod.
+
+Chromium verificerede låneroprettelse, stationsvalg, nedtælling,
+annullering, automatisk statusopdatering efter commit, karantæne og
+tilbagekaldelse. Den uændrede `StationProtocol.cpp` blev kompileret med
+ArduinoJson 7.4.3 og accepterede faktiske 200-, 409- og 410-svar fra
+testserveren. Stoppet testdatabase gav tomt 503-svar fra begge RFID-ruter.
+Prøverne brugte en simuleret station over HTTP på loopback. Fysisk ESP32,
+RC522, NVS efter strømafbrydelse og den nye API over Azure-ingress afventer
+fælles afprøvning.
+
+## SmartLocker V3 MQTT · 4. december 2026
+
+Pi, central API og dashboard bruger firmwaretelemetri med schema 3. De eksisterende kameratopics, skabstokens og særskilte låsemålinger bevares. [MQTT-aftale](MQTT.md) · [Opdatering af Pi](MQTT-firmware.md)
+
+Med syntetiske ESP32-beskeder bestod prøven af Mosquitto med TLS, afvisning af forkert skab og adgangsgodkendelser, SQLite-udbakken samt gentaget journal-kvittering. Vitest bestod 61 tests mod en isoleret PostgreSQL 17 efter migration og en gentagelse af migrationen. Chromium viste online/offline, lågens tilstand og den særskilte låsemåling efter kald til central API. Der indgik ingen fysisk Pi, ESP32, lås eller kamera.
+
+Den særskilte Azure-testbackend `skab-pi-dev` kører med migration `0004_esp32_observations`. HTTPS-modtageren kvitterede for schema 3 via Pi-tjenestens normale HTTPS-afsender, og de 14 eksisterende observationer var bevaret. Prøven genbrugte eksisterende hændelses-id'er for at teste modtagelse og idempotens uden at tilføje testmålinger til skabets historik. Opdatering af den fysiske Pi og en måling fra selve lågen afventer adgang til skabet.
+
+## Skabsovervågning og klima · 5. december 2026
+
+Administrationspanelet viser DHT22, låge, særskilt låsepositionsmåling samt hver sin forbindelsesstatus for Raspberry Pi og ESP32. Historik bruger de samme observationer, som Pi gemmer under internetudfald. Konfigurerbare klimagrænser og tilstandsskift journalføres centralt. Den fysiske prøve koordineres med Pi- og firmwareansvarlige efter gennemgang af kontrakten. [Teknisk rapport](CABINET_MONITORING.md) · [MQTT-aftale](MQTT.md)
 
 ## Åbne beslutninger og næste milepæle
 

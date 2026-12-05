@@ -12,6 +12,7 @@ import { changeUser, UserConflict } from "../../../lib/users";
 export interface UserActionState {
   error?: string;
   success?: string;
+  createdUserId?: string;
 }
 
 const targetInput = z.discriminatedUnion("kind", [
@@ -43,7 +44,7 @@ export async function saveUser(
       activate: "Kontoen er aktiveret.",
       deactivate: "Kontoen er deaktiveret, og dens sessioner er afsluttet.",
     };
-    return { success: messages[target.kind] };
+    return { success: messages[target.kind], ...(target.kind === "create" ? { createdUserId: id } : {}) };
   } catch (error) {
     if (error instanceof AccessDenied) return { error: "Handlingen kræver administratoradgang fra dette dashboard." };
     if (error instanceof UserConflict) return { error: error.message };

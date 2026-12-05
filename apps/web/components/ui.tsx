@@ -7,7 +7,7 @@ export function PageHeading({ title, description, action }: { title: string; des
 
 export function Badge({ children, tone = "neutral" }: {
   children: ReactNode;
-  tone?: "neutral" | "green" | "amber" | "blue";
+  tone?: "neutral" | "green" | "amber" | "blue" | "red";
 }) {
   return <span className="badge" data-tone={tone}>{children}</span>;
 }

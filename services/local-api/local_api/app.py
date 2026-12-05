@@ -29,7 +29,9 @@ def lav_app(ind: Indstillinger | None = None) -> FastAPI:
             from local_api.afsender import HttpAfsender
             afsender = HttpAfsender(ind.central_api_url, ind.central_api_token, ind.skab,
                                     ca_cert=ind.central_api_ca_cert)
-            videresender = udbakke.Videresender(ind.db_sti, afsender, interval=ind.videresend_interval)
+            videresender = udbakke.Videresender(ind.db_sti, afsender, interval=ind.videresend_interval,
+                                                  heartbeat_skab=ind.skab if ind.central_api_schema3 else None,
+                                                  inkluder_schema3=ind.central_api_schema3)
             videresender.start()
         app.state.videresender = videresender
         try:

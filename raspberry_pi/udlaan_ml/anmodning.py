@@ -73,5 +73,21 @@ def fortolk_laage_status(payload: bytes) -> bool | None:
     return None
 
 
+def fortolk_esp32(payload: bytes, locker_id: str) -> dict | None:
+    if len(payload) > 4096:
+        return None
+    try:
+        data = json.loads(payload.decode("utf-8"))
+    except (ValueError, RecursionError):
+        return None
+    if (not isinstance(data, dict) or type(data.get("schema")) is not int or data["schema"] != 3
+            or data.get("locker_id") != locker_id):
+        return None
+    boot_id = data.get("boot_id")
+    if not isinstance(boot_id, str) or not re.fullmatch(r"[0-9a-f]{32}", boot_id):
+        return None
+    return data
+
+
 def fejlsvar(anmodning_id: str, forklaring: str) -> dict:
     return {"anmodning_id": anmodning_id, "status": FEJL, "forklaring": forklaring}

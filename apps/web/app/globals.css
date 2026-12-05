@@ -76,6 +76,7 @@ h2 { font-size: 1.125rem; line-height: 1.3; }
 .badge[data-tone="green"] { background: #def3ea; color: #175946; }
 .badge[data-tone="blue"] { background: #e4eef9; color: #254f75; }
 .badge[data-tone="amber"] { background: #fff0d0; color: #6b4905; }
+.badge[data-tone="red"] { background: #fee4e2; color: #861f22; }
 .empty { min-height: 8rem; padding: 1.3rem; display: grid; align-content: center; justify-items: center; gap: .45rem; text-align: center; }
 .empty-icon { width: 2.6rem; height: 2.6rem; color: #436e65; background: #eef4f2; }
 .event-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem 1.3rem; padding: .85rem 1.2rem; overflow-wrap: anywhere; }
@@ -115,3 +116,23 @@ select { appearance: none; padding-right: 2rem; background-image: linear-gradien
 .borrower { padding-top: 1.7rem; padding-bottom: 3rem; }
 .login-page { min-height: 100vh; padding: clamp(2rem, 8vw, 6rem) 1rem; display: grid; justify-items: center; align-content: start; }
 .login-card { margin-top: 1.25rem; padding: clamp(1.25rem, 5vw, 2.25rem); }
+
+.cabinet-card { display: grid; gap: .9rem; padding: 1.15rem clamp(.8rem, 3vw, 1.3rem); }
+.cabinet-climate-grid, .cabinet-hardware-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .65rem; }
+.cabinet-metric, .cabinet-hardware-grid > div, .climate-figure {
+  min-width: 0; padding: .8rem; border: 1px solid var(--color-line); border-radius: .6rem; background: #f7faf9;
+}
+.cabinet-metric dt, .cabinet-hardware-grid dt { display: flex; align-items: center; gap: .45rem; color: var(--color-muted); font-weight: 650; }
+.climate-value { font-size: clamp(1.65rem, 4vw, 2.3rem); font-variant-numeric: tabular-nums; font-weight: 720; line-height: 1.2; }
+.climate-value small { font-size: .55em; font-weight: 600; }
+.cabinet-details { border-top: 1px solid var(--color-line); padding-top: .75rem; }
+.cabinet-details summary { width: fit-content; cursor: pointer; font-weight: 650; }
+.climate-figure figcaption { font-weight: 650; margin-bottom: .35rem; }
+.climate-chart { display: block; width: 100%; }
+.climate-chart text { fill: var(--color-muted); font-size: 10px; }
+.chart-gridline { stroke: #ccdada; }
+.chart-line { stroke: #176957; stroke-width: 2; fill: none; stroke-linejoin: round; }
+.chart-dot { fill: #176957; }
+.chart-stats { display: flex; flex-wrap: wrap; gap: .5rem 1rem; font-size: .875rem; }
+.chart-stats dt { color: var(--color-muted); }
+.chart-stats dd { font-weight: 650; }

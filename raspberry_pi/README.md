@@ -138,16 +138,19 @@ kører modellen, gemmer lokalt og svarer på `kamera/resultat` (base-topic
 .venv/bin/python -m scripts.kamera_service --test-billede dataset/test/usb_stik/1.jpg
 ```
 
-Simulér backend og Arduino fra en anden terminal:
+Simulér backend og ESP32 fra en anden terminal på en isoleret testbroker.
 ```bash
-mosquitto_sub -h localhost -t 'udlaansskab/#' -v            # se alt
-mosquitto_pub -h localhost -r -t udlaansskab/skab1/laage/status -m '{"lukket":true}'
+mosquitto_sub -h localhost -t 'locker/01/#' -t 'udlaansskab/skab1/#' -v
+mosquitto_pub -h localhost -r -t locker/01/status \
+  -m '{"schema":3,"locker_id":"01","boot_id":"0123456789abcdef0123456789abcdef","online":true}'
+mosquitto_pub -h localhost -r -t locker/01/state \
+  -m '{"schema":3,"locker_id":"01","boot_id":"0123456789abcdef0123456789abcdef","door_known":true,"door_closed":true}'
 mosquitto_pub -h localhost -t udlaansskab/skab1/kamera/anmodning \
   -m '{"anmodning_id":"a1","forventet_type":"usb_stik","udlaan_id":42}'
 ```
 
 Sikkerhedsregler:
-- Lågens status kommer fra `laage/status` (retained). Ukendt status = ikke lukket → aldrig `GODKENDT`.
+- Kameraet kræver en live lågemåling fra `locker/<id>/state` under samme opstart som online-status. Uden en kendt lukket låge inden for 15 sekunder kan kameraet ikke svare `GODKENDT`.
 - Ugyldige beskeder afvises; har de et `anmodning_id`, svares med `status: "FEJL"`.
 - Samme `anmodning_id` to gange (QoS 1 kan levere dubletter) giver samme svar og gemmes kun én gang.
 - `pi/forbindelse`: `online`/`offline`, med Last Will ved nedbrud.

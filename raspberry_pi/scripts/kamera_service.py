@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Kameratjeneste: lytter på MQTT og kontrollerer afleveringer.
 
-Flow (se MQTT-aftalen, base-topic udlaansskab/<skab>/):
-  laage/status      (Arduino -> alle, retained)  -> tjenesten husker om lågen er lukket
+Flow (se MQTT-aftalen):
+  locker/<id>/status og /state -> forbindelsen og den aktuelle lågestatus
   kamera/anmodning  (backend -> Pi)              -> tag billede, kør model, gem lokalt
   kamera/resultat   (Pi -> backend)              <- svar med samme anmodning_id
   pi/forbindelse    (Pi -> alle, retained)       <- "online"/"offline" (Last Will)
@@ -19,13 +19,14 @@ import argparse
 import json
 import logging
 import os
+import re
 import queue
 import shutil
 import signal
 import time
 
 from udlaan_ml.anmodning import (
-    UgyldigAnmodning, fejlsvar, fortolk_anmodning, fortolk_laage_status,
+    UgyldigAnmodning, fejlsvar, fortolk_anmodning, fortolk_esp32, fortolk_laage_status,
 )
 from udlaan_ml.classifier import BilledKlassifikator
 from udlaan_ml.workflow import registrer_aflevering
@@ -38,9 +39,14 @@ class KameraTjeneste:
     def __init__(self, args):
         self.args = args
         base = f"udlaansskab/{args.skab}"
+        self.topic_legacy_laage = f"{base}/laage/status"
         self.topic_anmodning = f"{base}/kamera/anmodning"
         self.topic_resultat = f"{base}/kamera/resultat"
-        self.topic_laage = f"{base}/laage/status"
+        self.esp32_id = os.getenv("ESP32_LOCKER_ID", "01")
+        if not re.fullmatch(r"[a-z0-9_]{1,32}", self.esp32_id):
+            raise ValueError("Ugyldigt ESP32_LOCKER_ID")
+        self.topic_esp32_status = f"locker/{self.esp32_id}/status"
+        self.topic_esp32_state = f"locker/{self.esp32_id}/state"
         self.topic_forbindelse = f"{base}/pi/forbindelse"
 
         self.model = BilledKlassifikator(args.model, args.labels)
@@ -55,8 +61,9 @@ class KameraTjeneste:
             log.info("Kamera klar (fokus: %s)",
                      "autofokus" if args.lens_position is None else f"låst {args.lens_position}")
 
-        # None = ukendt. Behandles som 'ikke lukket', så intet godkendes uden besked fra lågen.
-        self.laage_lukket: bool | None = None
+        self._har_schema3 = False
+        self._online_boot: str | None = None
+        self._laage: tuple[bool, float] | None = None
         # Anmodninger fra MQTT-tråden behandles i hovedtråden (kamera og model er langsomme).
         self.koe: queue.Queue = queue.Queue()
         # QoS 1 kan levere samme besked to gange. Gentagne id'er får det gemte svar igen,
@@ -84,6 +91,7 @@ class KameraTjeneste:
         return client
 
     def _paa_afbrydelse(self, client, userdata, flags, reason_code, properties):
+        self._laage = self._online_boot = None
         if not self.stopper:  # ved pæn nedlukning er afbrydelsen forventet
             log.warning("Mistede forbindelse (%s) – prøver igen", reason_code)
 
@@ -93,16 +101,38 @@ class KameraTjeneste:
             return
         log.info("Forbundet til broker %s:%s", self.args.host, self.args.port)
         # Abonnér her (ikke kun ved start), så det også sker efter en genforbindelse.
-        client.subscribe([(self.topic_anmodning, 1), (self.topic_laage, 1)])
+        client.subscribe([(self.topic_anmodning, 1), (self.topic_esp32_status, 1),
+                          (self.topic_esp32_state, 1), (self.topic_legacy_laage, 1)])
         client.publish(self.topic_forbindelse, "online", qos=1, retain=True)
 
     def _paa_besked(self, client, userdata, msg):
         # Kører i MQTT-tråden: kun hurtigt arbejde her.
-        if msg.topic == self.topic_laage:
-            self.laage_lukket = fortolk_laage_status(msg.payload)
-            log.info("Låge: %s", {True: "lukket", False: "åben", None: "ukendt/ugyldig"}[self.laage_lukket])
-        elif msg.topic == self.topic_anmodning:
+        if msg.topic == self.topic_anmodning:
             self.koe.put(msg.payload)
+        elif msg.topic == self.topic_esp32_status:
+            data = fortolk_esp32(msg.payload, self.esp32_id)
+            if data and type(data.get("online")) is bool:
+                if not self._har_schema3:
+                    self._laage = None
+                self._har_schema3 = True
+            boot = data["boot_id"] if data and data.get("online") is True else None
+            if boot != self._online_boot or boot is None:
+                self._laage = None
+            self._online_boot = boot
+        elif msg.topic == self.topic_esp32_state and not msg.retain:
+            data = fortolk_esp32(msg.payload, self.esp32_id)
+            if (data and data["boot_id"] == self._online_boot and data.get("door_known") is True
+                    and type(data.get("door_closed")) is bool):
+                self._laage = (data["door_closed"], time.monotonic())
+            else:
+                self._laage = None
+        elif msg.topic == self.topic_legacy_laage and not self._har_schema3 and not msg.retain:
+            lukket = fortolk_laage_status(msg.payload)
+            self._laage = (lukket, time.monotonic()) if lukket is not None else None
+
+    def _laage_er_lukket(self) -> bool:
+        maaling = self._laage
+        return bool(maaling and maaling[0] and time.monotonic() - maaling[1] <= 15)
 
     def _send_resultat(self, svar: dict):
         tekst = json.dumps(svar, ensure_ascii=False)
@@ -155,7 +185,7 @@ class KameraTjeneste:
             forventet_type=anmodning.forventet_type,
             genkendt_type=forudsigelse.label,
             sikkerhed=forudsigelse.score,
-            laage_lukket=self.laage_lukket is True,
+            laage_lukket=self._laage_er_lukket(),
             graense=self.args.threshold,
         )
         svar = haendelse.som_dict()

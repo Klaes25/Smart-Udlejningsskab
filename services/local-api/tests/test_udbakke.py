@@ -189,3 +189,59 @@ def test_health_viser_udbakke(tmp_path):
     with TestClient(lav_app(ind)) as c:
         gem_laage(ind.db_sti, True)
         assert c.get("/health").json()["udbakke"]["ventende"] == 1
+
+
+def test_heartbeat_er_friske_forsog_uden_gammel_kohistorik(tmp_path):
+    sti = tmp_path / "test.db"
+    database.opret(sti)
+    set_beskeder = []
+
+    def send(batch):
+        set_beskeder.extend(batch)
+        if len(set_beskeder) == 1:
+            raise ConnectionError("simuleret udfald")
+        return udbakke.Kvittering(modtaget={batch[0]["haendelse_uuid"]})
+
+    worker = udbakke.Videresender(sti, send, heartbeat_skab="skab1")
+    worker.send_heartbeat()
+    worker.send_heartbeat()
+    assert [b["emne"] for b in set_beskeder] == ["pi/heartbeat", "pi/heartbeat"]
+    assert set_beskeder[0]["haendelse_uuid"] != set_beskeder[1]["haendelse_uuid"]
+    assert udbakke.hent_klar(sti) == []
+
+
+def test_oprydning_bevarer_ventende_telemetri_og_andre_emner(db):
+    from local_api.beskeder import Observation
+
+    conn = database._forbind(db)
+    try:
+        database.gem(db, "skab1", Observation("climate", {"temp_c": 22.4}))
+        database.gem(db, "skab1", Observation("state", {"door_closed": True}))
+        gem_laage(db, True)
+        with conn:
+            conn.execute("UPDATE haendelser SET modtaget_utc = ?",
+                         ((NU - timedelta(days=8)).isoformat(),))
+            conn.execute("UPDATE haendelser SET videresendt = 1 WHERE emne != 'state'")
+        assert udbakke.ryd_afsluttet_telemetri(db, NU) == 1
+        assert [row["emne"] for row in udbakke.hent_klar(db, nu=NU)] == ["state"]
+        assert {row["emne"] for row in database.hent_haendelser(db, 10)} == {"state", "laage/status"}
+    finally:
+        conn.close()
+
+
+def test_pi_kan_opdateres_foer_schema3_modtager_uden_at_tabe_klima(db):
+    from local_api.beskeder import Observation
+
+    database.gem(db, "skab1", Observation("climate", {"temp_c": 22.4, "humidity_pct": 43}))
+    gem_kamera(db, 3)
+    udsendt = []
+
+    def send(batch):
+        udsendt.extend(b["emne"] for b in batch)
+        return Kvittering(modtaget={b["haendelse_uuid"] for b in batch})
+
+    Videresender(db, send, inkluder_schema3=False).koer_een_gang()
+    assert udsendt == ["kamera/resultat"]
+    assert [b["emne"] for b in udbakke.hent_klar(db)] == ["climate"]
+    Videresender(db, send).koer_een_gang()
+    assert udsendt == ["kamera/resultat", "climate"]

@@ -1,7 +1,7 @@
-import { and, asc, count, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { getDb, type Database } from "../db/client.ts";
 import { cabinet, cabinetObservation, equipment, event, loan, user } from "../db/schema.ts";
-import { stateTopics, type LatestReadings } from "./cabinet-state.ts";
+import { stateTopics, type LatestReadings, type StateTopic } from "./cabinet-state.ts";
 import { AccessDenied, authorizeAdmin, type Actor } from "./access.ts";
 import { equipmentInput, idInput, equipmentFilter } from "./validation.ts";
 import type { z } from "zod";
@@ -94,21 +94,51 @@ export function listCabinets(db: Database) {
   }).from(cabinet).orderBy(asc(cabinet.name), asc(cabinet.id)).limit(250);
 }
 
-/** Seneste observation pr. skab for låge, lås og ESP32-forbindelse. */
-export async function latestCabinetReadings(db: Database) {
-  const rows = await db.selectDistinctOn([cabinetObservation.cabinetId, cabinetObservation.topic], {
-    cabinetId: cabinetObservation.cabinetId, topic: cabinetObservation.topic,
-    data: cabinetObservation.data, observedAt: cabinetObservation.observedAt,
-  }).from(cabinetObservation)
-    .where(inArray(cabinetObservation.topic, [...stateTopics]))
-    .orderBy(cabinetObservation.cabinetId, cabinetObservation.topic, desc(cabinetObservation.observedAt));
-  const byCabinet = new Map<string, LatestReadings>();
-  for (const row of rows) {
-    const readings = byCabinet.get(row.cabinetId) ?? {};
-    readings[row.topic as keyof LatestReadings] = { data: row.data, observedAt: row.observedAt };
-    byCabinet.set(row.cabinetId, readings);
+/** Ét indeksopslag pr. skab og emne, også når historikken vokser. */
+export async function cabinetMonitoringRows(db: Database) {
+  const rows = await db.execute<{
+    id: string; name: string; description: string; status: typeof cabinet.$inferSelect.status;
+    lastObservedAt: Date | null; limits: typeof cabinet.$inferSelect.climateLimits;
+    alert: typeof cabinet.$inferSelect.climateAlert;
+    topic: StateTopic; data: unknown; observedAt: Date | null;
+    doorData: unknown; doorAt: Date | null;
+  }>(sql`
+    select c.id, c.name, c.description, c.status, c.last_observed_at as "lastObservedAt",
+      c.climate_limits as limits, c.climate_alert as alert, topics.topic, o.data, o.observed_at as "observedAt",
+      previous_door.data as "doorData", previous_door.observed_at as "doorAt"
+    from (select id, name, description, status, last_observed_at, climate_limits, climate_alert
+          from ${cabinet}) c
+    cross join unnest(array[${sql.join(stateTopics.map((topic) => sql`${topic}::observation_topic`), sql`, `)}]) topics(topic)
+    left join lateral (
+      select data, observed_at from ${cabinetObservation}
+      where cabinet_id = c.id and topic = topics.topic
+      order by observed_at desc nulls last, received_at desc nulls last, id desc nulls last limit 1
+    ) o on true
+    left join lateral (
+      select data, observed_at from ${cabinetObservation}
+      where topics.topic = 'state' and o.observed_at is not null and o.data->>'door_known' = 'false'
+        and cabinet_id = c.id and topic = 'state' and data->>'door_known' = 'true'
+      order by observed_at desc nulls last, received_at desc nulls last, id desc nulls last limit 1
+    ) previous_door on true
+    order by c.name, c.id
+  `);
+  const byCabinet = new Map<string, {
+    id: string; name: string; description: string; status: typeof cabinet.$inferSelect.status;
+    lastObservedAt: Date | null; limits: typeof cabinet.$inferSelect.climateLimits;
+    alert: typeof cabinet.$inferSelect.climateAlert; readings: LatestReadings;
+  }>();
+  for (const { topic, data, observedAt, doorData, doorAt, ...row } of rows) {
+    const item = byCabinet.get(row.id) ?? { ...row, readings: {} };
+    if (observedAt) item.readings[topic] = { data, observedAt: new Date(observedAt) };
+    if (doorAt) item.readings.lastKnownDoor = { data: doorData, observedAt: new Date(doorAt) };
+    byCabinet.set(row.id, item);
   }
-  return byCabinet;
+  return [...byCabinet.values()];
+}
+
+export async function latestCabinetReadings(db: Database) {
+  const rows = await cabinetMonitoringRows(db);
+  return new Map(rows.filter(({ readings }) => Object.keys(readings).length).map(({ id, readings }) => [id, readings]));
 }
 
 export type EquipmentRow = Awaited<ReturnType<typeof listEquipment>>[number];

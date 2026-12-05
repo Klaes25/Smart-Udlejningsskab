@@ -1,80 +1,30 @@
-# MQTT-topics: ESP32-firmware og Raspberry Pi
+# SmartLocker V3 på Raspberry Pi
 
-**2. december 2026 · sammenligning til den firmwareansvarlige**
+Den installerede binær kan først identificeres ved den fysiske prøve. Den versionsstyrede SmartLocker V3 fra `5456a3a` sender schema 3 over MQTT 3.1.1. Den sender `locker/01/status` som retained JSON og Last Will, `locker/01/state` ved ændring og periodisk og `locker/01/climate` ca. hvert 30. sekund ved gyldig DHT22-aflæsning. Klima sendes med retain og indeholder `temp_c`, `humidity_pct`, `sample_uptime_ms` og eventuelt `sample_unix_s`. Pi accepterer direkte leveringer fra denne firmware og afviser brokerens retained genafspilning som ny måling. [Aftale og beskedeksempler](MQTT.md)
 
-ESP32-firmwaren og Raspberry Pi'en bruger i dag to forskellige MQTT-protokoller, så de kan ikke tale sammen, selv med det rigtige login. Firmwaren sender og lytter på `locker/01/...` med engelske topics og sin egen beskedtype (`schema: 3`). Pi'en følger gruppens [MQTT-aftale](MQTT.md) med `udlaansskab/skab1/...`, og Mosquittos ACL tillader kun ESP32'en de topics.
+Den ældre aftale under `udlaansskab/<skab>/…` definerer låge, særskilt låseposition, forbindelsesstatus og kamerabeskeder. Der findes ingen dokumenteret klimabesked for den aftale. Pi understøtter dens live-sensormeldinger med eksakte, skabsafgrænsede topics. SmartLocker V3 med schema 3 har forrang ved visning. En firmware, der kun bruger den ældre aftale, leverer derfor ingen klimahistorik. Retained genafspilning genopfrisker ingen af de fysiske visninger.
 
-Vi skal blive enige om én fælles protokol, før vi tester ESP32 og Pi sammen. Afsnittene herunder viser forskellene topic for topic og et forslag til, hvordan vi kommer videre.
+## Azure udrulles selvstændigt
 
-## Login og forbindelse
+1. Tag databasebackup. Kør migrationerne til og med `0006_rfid_station` som databaseejer og udrul API og dashboard sammen i det godkendte testmiljø. Brug samme runtime-rolle og HTTPS-konfiguration. Bevar skabstokens.
+2. Sæt `cabinets.esp32_locker_id` med ejerrollen for et skab, der bruger et andet firmware-ID end `01`. Det skal matche det registrerede `ESP32_LOCKER_ID` på Pi. Pi'ens skabsslug og firmware-ID er særskilte identiteter.
+3. Verificér administratoradgang, ændring af klimagrænser og auditlog med ESP32 frakoblet eller endnu uden nye observationer. Skabe uden observationer viser ukendt status og tom historik. Eksisterende validerede observationer er tilgængelige efter migrationen.
+4. Planlæg ejerskriptet `prune-monitoring` ifølge databasevejledningen. Ved rollback kan den gamle webversion køre med den additive migration på plads. [Database og retention](DATABASE.md)
 
-Pi'en laver sit eget Wi-Fi til skabet med den faste adresse `10.0.0.1` ([opsætning af Pi'en](../infra/raspberry-pi/OPSAETNING.md)). Værdierne til `Secrets.h` gives af den, der sætter Pi'en op. Login og password står på Pi'en i `/etc/udlaansskab/esp32-skab1.txt`, og CA-certifikatet er `/etc/mosquitto/certs/ca.crt`.
+## Raspberry Pi udrulles selvstændigt
 
-| `Secrets.h` | Værdi | Bemærkning |
-| --- | --- | --- |
-| `WIFI_SSID`, `WIFI_PASSWORD` | `Udlaansskab-skab1` og passwordet | Pi'ens eget Wi-Fi, kun 2,4 GHz og WPA2 |
-| `MQTT_HOST` | `10.0.0.1` | Skal stå i Pi'ens certifikat, ellers afvises TLS. Et `.local`-navn kræver, at firmwaren er bygget med mDNS-opslag (`CONFIG_LWIP_DNS_SUPPORT_MDNS_QUERIES`), og at nettet tillader mDNS. |
-| `MQTT_PORT` | `8883` | Kun TLS. Port 1883 er kun til tjenester på selve Pi'en. |
-| `MQTT_USERNAME` | `esp32-skab1` | Skabelonen siger `locker-01`. Det skal ændres. |
-| `MQTT_PASSWORD` | Fra `esp32-skab1.txt` | Hemmeligt. Gives direkte, aldrig i chat eller Git. |
-| `MQTT_CA_CERT` | Indholdet af `ca.crt` | Offentligt. Hele teksten fra `BEGIN` til `END CERTIFICATE`. |
-| `MQTT_USE_TLS` | `true` | |
-| `NTP_SERVER1`, `NTP_SERVER2` | `10.0.0.1` | Skabsnettet har ikke adgang til internettet, så tiden kommer fra Pi'en. |
+1. Sikkerhedskopiér den eksisterende SQLite-fil, brokerkonfiguration, passwordfil og certifikatmateriale. Bekræft enhedens eksisterende brokeradresse, TLS-port, skabsnavn, MQTT-bruger og firmware-ID uden at kopiere hemmeligheder til logs eller Git. Behold samme DNS/IP/SAN, port, CA, login og Wi-Fi. Kontrollér Pi'ens NTP til ESP32 og den centrale HTTPS-CA. En fysisk ESP32, der kun er konfigureret til plaintext eller mangler en gyldig credential, kan først integreres, når den kan konfigureres sikkert.
+2. Opdatér Pi-koden og brokerens ACL med `infra/raspberry-pi/opsaet-mosquitto.sh` og installationens eksisterende parametre. Brug `--esp32-id` for afvigende firmware-ID. Hvis enheden bruger den eksisterende konto `locker-<id>` fra firmwareprofilen, angives `--behold-locker-login`. Scriptet kræver, at kontoen allerede findes og bevarer dens password. Standardkontoen `esp32-<skab>` genbruges også, hvis den findes. Behold eksisterende CA og servercertifikat under udrulningen.
+3. Inden Pi startes mod en central API uden migrationerne 0004/0005, sæt `CENTRAL_API_SCHEMA3=0` i den beskyttede `central-api.env`. Kameraresultater og tidligere aftalte observationer sendes videre. Schema 3-observationer venter i SQLite. Skift til `1` og genstart local-api efter Azure-opdateringen for at tømme køen og aktivere heartbeat. En central API med 0004 kan fortsat modtage schema 3, mens heartbeat først vises efter 0005.
+4. Kør installationen med de eksisterende valg for systemd og kamera. Behold SQLite-filen. Kontrollér rapporteret Pi-heartbeat og efterfølgende aktuelle MQTT-observationer. Ved tilbageførsel bruges den tidligere Pi-version, brokerkonfiguration og eksisterende filer. [Pi-opsætning](../infra/raspberry-pi/OPSAETNING.md)
 
-ESP32'en stoler på CA-certifikatet, ikke på den enkelte Pi. Så længe CA'en ikke fornyes, virker `ca.crt` og login også efter en flytning til en anden Pi.
+Kommandoer for den eksisterende Azure-staging og en selvstændig Pi-opdatering står i de to godkendelsesrunbooks. [Azure-staging](AZURE_STAGED_ROLLOUT.md) · [Kopiérbar Pi-opdatering til Rinus](Pi_UPDATE_RINUS.md)
 
-## Hvad Pi'en forventer
+## Fysisk accept med installeret firmware
 
-Mosquitto giver kun brugeren `esp32-skab1` adgang til fem topics, alle under `udlaansskab/skab1/`. Alt andet afvises af brokeren (deny-by-default). Pi-tjenesten gemmer kun beskeder, der passer præcist til formatet.
-
-| Topic | ESP32 må | Retained | Indhold | Status i aftalen |
-| --- | --- | --- | --- | --- |
-| `laage/status` | Sende | Ja | `{"lukket": true}` | Aftalt. Pi-tjenesten og kameraet bruger den. |
-| `laas/status` | Sende | Ja | `{"laast": true}` | Topic aftalt, feltnavnet `laast` er et forslag. |
-| `arduino/forbindelse` | Sende | Ja | Ren tekst `online` / `offline` | Aftalt. Brug den som Last Will med `offline`. |
-| `laas/svar` | Sende | Nej | `{"kommando_id": "k1", "resultat": "udfoert", "aarsag": null}` | Forslag. |
-| `laas/kommando` | Læse | Aldrig | `{"kommando": "aabn", "kommando_id": "k1", "tidspunkt": "…"}` | Aftalt, men ingen må sende den endnu. |
-
-Alle beskeder sendes med QoS 1. `adgang/anmodning` og `adgang/svar` (RFID og PIN) står i aftalen, men formatet mangler (#17), og ESP32'en har endnu ikke adgang til dem i ACL'en.
-
-## Hvad firmwaren bruger i dag
-
-Ingen af firmwarens 11 topics er tilladt i Pi'ens ACL, og Pi-tjenesten lytter ikke på nogen af dem. Alle beskeder fra firmwaren har felterne `schema: 3`, `locker_id: "01"` og `boot_id`, som Pi'en ikke kender.
-
-| Firmwarens topic | Retning | Retained | Indhold (vigtigste felter) | Nærmeste i aftalen |
-| --- | --- | --- | --- | --- |
-| `locker/01/status` | ESP32 → Pi | Ja | JSON `online: true/false` (også Last Will) | `arduino/forbindelse`, men som ren tekst `online`/`offline` |
-| `locker/01/state` | ESP32 → Pi | Ja | `phase`, `door_known`, `door_closed`, `light_on`, `lock_ready`, `session_id` m.m. | `laage/status` `{"lukket": …}` dækker kun lågen |
-| `locker/01/climate` | ESP32 → Pi | Ja | `temp_c`, `humidity_pct` | Ingen |
-| `locker/01/access/request` | ESP32 → Pi | Nej | `request_id`, `uid` (RFID), `timeout_ms` | `adgang/anmodning`, format mangler (#17) |
-| `locker/01/access/decision` | Pi → ESP32 | Nej | `request_id`, `granted`, `session_id`, `action` (`loan`/`return`) | `adgang/svar`, format mangler (#17) |
-| `locker/01/event` | ESP32 → Pi | Nej | `event_id`, `sequence`, `type` (fx `unlock_authorized`, `session_confirmed`) | Ingen. Firmwarens egen hændelseslog. |
-| `locker/01/event/ack` | Pi → ESP32 | Nej | `event_id`, `stored`, `committed`, `cloud_synced` | Ingen |
-| `locker/01/capture/request` | ESP32 → Pi | Nej | `session_id`, `capture_id`, `light_on` | `kamera/anmodning`, men dér er det backend, ikke ESP32, der spørger |
-| `locker/01/capture/done` | Pi → ESP32 | Nej | `capture_id`, `ok`, `frame_saved` | Ingen. Kameraet svarer på `kamera/resultat` til backend. |
-| `locker/01/session/result` | Pi → ESP32 | Nej | `capture_id`, `outcome`, `candidate_saved` | Delvist `kamera/resultat` |
-| `locker/01/recovery/resolve` | Pi → ESP32 | Nej | `session_id`, `recovery_id`, `confirmed` | Ingen |
-
-Den anden vej er der tre topics i aftalen, som firmwaren ikke bruger: `laas/status`, `laas/svar` og `laas/kommando`. Firmwaren styrer låsen ud fra `access/decision` i stedet for en særskilt låsekommando.
-
-## Forslag til næste skridt
-
-Vi foreslår at tage det i to trin: først en lille fælles test med lågesensoren og derefter en aftale om hele udlånsforløbet. Det er et forslag og skal aftales i gruppen.
-
-1. **Første fælles test: lågen.** Firmwaren sender også aftalens format, ved siden af sine egne beskeder. Det kræver ingen ændringer på Pi'en.
-    - `udlaansskab/skab1/laage/status` med `{"lukket": true}` eller `{"lukket": false}`, retained, QoS 1, hver gang lågen skifter.
-    - `udlaansskab/skab1/arduino/forbindelse` med `online` ved forbindelse og Last Will `offline`, retained.
-    - Så kan vi følge en rigtig lågehændelse fra ESP32 over Pi'en til dashboardet i Azure.
-2. **Derefter: udlånsforløbet.** Firmwarens forløb med `access`, `event`, `capture`, `session` og `recovery` er mere gennemtænkt end aftalens `adgang/*`, som stadig mangler format. Vi skal beslutte, om vi tager firmwarens beskeder ind i aftalen. Hvis ja, skal de have navne under `udlaansskab/skab1/`, ACL'en skal udvides, og Pi'en skal have en tjeneste, der svarer på dem. Den findes ikke i dag.
-
-Spørgsmål, vi skal blive enige om:
-
-- [ ] Skal topics hedde `udlaansskab/skab1/…` (aftalen) eller `locker/01/…` (firmwaren)?
-- [ ] Skal skabets id være `skab1` eller `01`?
-- [ ] Hvem på Pi'en svarer på `access/request`, og hvordan får den svaret fra Azure?
-- [ ] Skal låsen styres af `access/decision` (firmwaren) eller `laas/kommando` (aftalen)?
-- [ ] Hvordan kontrollerer ESP32'en, at en godkendelse kommer fra den autoriserede backend? Topic og ACL alene er ikke nok.
-
-## Grundlag
-
-Oversigten er lavet ud fra koden i repositoriet (firmware senest ændret i commit `5456a3a`), ikke fra en test på hardware. Firmwaren er læst i [`firmware/esp32/SmartLocker_V3/`](../firmware/esp32/SmartLocker_V3/) (`MqttService.cpp`, `LockerApp.cpp`), Pi'ens regler i [`docs/MQTT.md`](MQTT.md), [`infra/raspberry-pi/mosquitto/udlaansskab.acl.in`](../infra/raspberry-pi/mosquitto/udlaansskab.acl.in) og [`services/local-api/local_api/beskeder.py`](../services/local-api/local_api/beskeder.py). Hvis firmwaren er ændret lokalt siden, kan der være forskelle.
+- [ ] Bekræft firmwareprofil, broker-ID og TLS-login, og registrér hvilke topics ESP32 faktisk publicerer.
+- [ ] Afbryd og genforbind Pi's MQTT-abonnement. En retained historisk klimabesked skaber ingen frisk måling. Afvent en live-måling.
+- [ ] Sammenlign DHT22 med en fysisk reference, hvis den installerede firmware publicerer klima. Bekræft låge åben/lukket og eventuel fysisk positionssensor for låsen.
+- [ ] Afbryd ESP32 og Pi-uplink separat. Kontrollér 120 sekunder for ESP32 og klima samt 90 sekunder for Pi, efterfulgt af automatisk genopretning.
+- [ ] Afbryd uplink, mens ESP32 fortsat måler. Kontrollér, at SQLite-observationer når historikken efter genforbindelse med samme identitet og tid.
+- [ ] Kontrollér de allerede godkendte RFID-, kamera-, låse- og udlånsforløb. Test, at klimaalarmer alene opdaterer dashboard og auditlog.

@@ -29,7 +29,11 @@ start_api() {
     exec .venv/bin/uvicorn local_api.app:app --host 127.0.0.1 --port $API ) >>"$WORK/api.log" 2>&1 & API_PID=$!
   sleep 5
 }
-pub() { mosquitto_pub -p $MQ -t udlaansskab/skab1/laage/status -q 1 -m "{\"lukket\": $1}"; sleep 1; }
+pub() {
+  mosquitto_pub -p "$MQ" -t locker/01/state -q 1 \
+    -m "{\"schema\":3,\"locker_id\":\"01\",\"boot_id\":\"0123456789abcdef0123456789abcdef\",\"door_known\":true,\"door_closed\":$1,\"simulated\":true}"
+  sleep 1
+}
 vent_paa_sendt() {  # $1 = forventet antal sendte, $2 = maks sekunder
   local start=$SECONDS
   while (( SECONDS - start < $2 )); do [[ "$(sendt)" == "$1" ]] && { echo "$(ts) $1 sendt efter $((SECONDS-start)) s"; return 0; }; sleep 2; done

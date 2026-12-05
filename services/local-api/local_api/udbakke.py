@@ -22,9 +22,11 @@ import json
 import logging
 import random
 import threading
+import time
+import uuid
 
 from local_api import database
-from local_api.beskeder import EMNER
+from local_api.beskeder import EMNER, ESP32_TELEMETRI
 
 log = logging.getLogger("local_api.udbakke")
 
@@ -58,7 +60,7 @@ class Kvittering:
 
 def som_besked(r) -> dict:
     """Formatforslag til central API (skal aftales med den webansvarlige)."""
-    if r["emne"] not in EMNER:  # forsvar i dybden: kun aftalte observationer sendes
+    if r["emne"] not in (*EMNER, *ESP32_TELEMETRI):  # Kun observationer, ingen kommandoer.
         raise ValueError(f"Emne må ikke videresendes: {r['emne']}")
     return {
         "haendelse_uuid": r["uuid"],
@@ -69,7 +71,8 @@ def som_besked(r) -> dict:
     }
 
 
-def hent_klar(sti: Path, antal: int = 50, nu: datetime | None = None) -> list[dict]:
+def hent_klar(sti: Path, antal: int = 50, nu: datetime | None = None, *,
+              inkluder_schema3: bool = True) -> list[dict]:
     """De ældste ventende hændelser, hvis ventetid er udløbet."""
     nu_tekst = _tid(nu or _nu())
     conn = database._forbind(sti)
@@ -77,8 +80,8 @@ def hent_klar(sti: Path, antal: int = 50, nu: datetime | None = None) -> list[di
         raekker = conn.execute(
             "SELECT uuid, skab, emne, data_json, modtaget_utc FROM haendelser "
             "WHERE videresendt = ? AND (naeste_forsoeg_utc IS NULL OR naeste_forsoeg_utc <= ?) "
-            "ORDER BY id LIMIT ?",
-            (VENTENDE, nu_tekst, antal),
+            "AND (? OR emne NOT IN ('status', 'state', 'climate')) ORDER BY id LIMIT ?",
+            (VENTENDE, nu_tekst, inkluder_schema3, antal),
         ).fetchall()
     finally:
         conn.close()
@@ -160,6 +163,20 @@ def status(sti: Path) -> dict:
     }
 
 
+def ryd_afsluttet_telemetri(sti: Path, nu: datetime | None = None) -> int:
+    graense = _tid((nu or _nu()) - timedelta(days=7))
+    conn = database._forbind(sti)
+    try:
+        with conn:
+            return conn.execute(
+                "DELETE FROM haendelser WHERE id IN (SELECT id FROM haendelser "
+                "WHERE emne IN ('climate', 'state') AND videresendt IN (1, 2) "
+                "AND modtaget_utc < ? ORDER BY id LIMIT 10000)", (graense,),
+            ).rowcount
+    finally:
+        conn.close()
+
+
 Afsender = Callable[[list[dict]], Kvittering]
 
 
@@ -170,17 +187,20 @@ class Videresender:
     og returnerer en Kvittering, når modtageren har svaret.
     """
 
-    def __init__(self, sti: Path, send: Afsender, interval: float = 5.0, antal: int = 50):
+    def __init__(self, sti: Path, send: Afsender, interval: float = 5.0, antal: int = 50,
+                 heartbeat_skab: str | None = None, inkluder_schema3: bool = True):
         self.sti = sti
         self.send = send
         self.interval = interval
         self.antal = antal
+        self.heartbeat_skab = heartbeat_skab
+        self.inkluder_schema3 = inkluder_schema3
         self._stop = threading.Event()
         self._traad: threading.Thread | None = None
 
     def koer_een_gang(self) -> int:
         """Send én portion. Returnerer antal hændelser, der blev forsøgt sendt."""
-        beskeder = hent_klar(self.sti, self.antal)
+        beskeder = hent_klar(self.sti, self.antal, inkluder_schema3=self.inkluder_schema3)
         if not beskeder:
             return 0
         uuider = [b["haendelse_uuid"] for b in beskeder]
@@ -196,8 +216,31 @@ class Videresender:
                  len(set(uuider) - kvittering.modtaget - set(kvittering.afvist)))
         return len(uuider)
 
+    def send_heartbeat(self) -> None:
+        heartbeat_id = str(uuid.uuid4())
+        try:
+            svar = self.send([{"haendelse_uuid": heartbeat_id, "skab": self.heartbeat_skab,
+                               "emne": "pi/heartbeat", "data": {}, "modtaget_utc": _tid(_nu())}])
+            if heartbeat_id not in svar.modtaget:
+                log.warning("Central API kvitterede ikke for heartbeat")
+        except Exception as fejl:
+            log.warning("Heartbeat fejlede: %s", type(fejl).__name__)
+
     def _loekke(self):
+        naeste_heartbeat = 0.0
+        naeste_oprydning = 0.0
         while not self._stop.is_set():
+            if self.heartbeat_skab and time.monotonic() >= naeste_heartbeat:
+                self.send_heartbeat()
+                naeste_heartbeat = time.monotonic() + 30
+            if self.heartbeat_skab and time.monotonic() >= naeste_oprydning:
+                try:
+                    antal = ryd_afsluttet_telemetri(self.sti)
+                    if antal:
+                        log.info("Fjernede %s afsluttede telemetriobservationer", antal)
+                except Exception:
+                    log.exception("Kunne ikke rydde afsluttet telemetri")
+                naeste_oprydning = time.monotonic() + 86400
             try:
                 sendt = self.koer_een_gang()
             except Exception:
@@ -205,7 +248,7 @@ class Videresender:
                 sendt = 0
             # Fuld portion: fortsæt straks. Ellers vent til næste runde.
             if sendt < self.antal:
-                self._stop.wait(self.interval)
+                self._stop.wait(min(self.interval, 30) if self.heartbeat_skab else self.interval)
 
     def start(self) -> None:
         self._traad = threading.Thread(target=self._loekke, name="videresender", daemon=True)

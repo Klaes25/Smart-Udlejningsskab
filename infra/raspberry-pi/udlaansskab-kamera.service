@@ -19,6 +19,7 @@ WorkingDirectory=@REPO@/raspberry_pi
 EnvironmentFile=-/etc/udlaansskab/udlaansskab.env
 # Tjenestens eget MQTT-login (laves af opsaet-mosquitto.sh). Overskriver fælles værdier.
 EnvironmentFile=-/etc/udlaansskab/kamera.env
+EnvironmentFile=-/etc/udlaansskab/esp32-mqtt.env
 Environment=PYTHONUNBUFFERED=1
 Environment=SKAB=skab1
 Environment=KAMERA_ARGS=
