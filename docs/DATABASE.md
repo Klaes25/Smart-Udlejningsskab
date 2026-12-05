@@ -55,3 +55,12 @@ Bevar rettigheder i både dump og gendannelse. Den friske Compose-instans oprett
 ## Isolerede databasetests
 
 Kør en særskilt Compose-instans eller PostgreSQL 17-testserver med migrationshistorik og tomme domænetabeller. Ved lokal Vitest kan en midlertidig Compose-overstyring publicere databaseporten på IPv4-loopback i den isolerede instans. Eksportér `TEST_OWNER_URL` og `TEST_APP_URL` til den instans og kør `npm test` fra `apps/web`. Testen afviser en database med eksisterende bruger-, beholdnings- eller hændelsesdata og skriver egne testposter. Brug altid et særskilt testvolumen.
+
+
+## Skabsovervågning og retention
+
+Migration `0005_cabinet_monitoring` genbruger `cabinet_observations` og emnet `climate` fra 0004. Den tilføjer et separat heartbeat-emne, skabets forventede firmware-ID, konfigurerbare klimagrænser og den senest beregnede alarmtilstand. Et sammensat indeks på skab, emne og måletid understøtter seneste observation og historik. Modtagetid og UUID giver deterministisk sortering ved ens måletid. Et separat indeks understøtter retention.
+
+Dashboardets grafer viser gennemsnit i intervaller på 1, 5 eller 30 minutter for henholdsvis 1 time, 24 timer og 7 dage. Tomme intervaller giver huller. Minimum, maksimum og gennemsnit beregnes over alle faktiske observationer i perioden. Forsinkede målinger bevares i historikken. Alarmovergange beregnes kun for aktuelle målinger nyere end den hidtil seneste måling. Grænser og tilstandsskift gemmes i den eksisterende auditlog.
+
+Planlæg daglig kørsel af `docker compose --profile ops run --rm ops prune-monitoring` efter aftale med driftsansvarlig. Kommandoen bruger databaseejeren, sletter i portioner og beholder seneste observation pr. skab og emne samt seneste kendte lågemåling. Klimahistorikken har 90 dages retention. Periodiske `state`-observationer og heartbeats har 7 dages retention. Auditlog og øvrige observationstyper berøres ikke. På Pi ryddes afsluttede klima- og state-poster efter 7 dage. Ventende poster bevares ved udfald.

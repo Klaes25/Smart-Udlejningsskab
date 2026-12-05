@@ -1,10 +1,12 @@
 import { getDb } from "../../../../db/client";
 import { boundedBody, isJsonRequest, parseJson } from "../../../../lib/body";
+import { perMinute } from "../../../../lib/request-limit";
 import { bearerToken, findCabinetByToken, maxBodyBytes, receiveObservations } from "../../../../lib/pi-ingest";
 
 // Modtager observationer fra Pi-tjenesten. Format og fejlsvar: services/local-api/README.md.
 // Alle svar uden 200 får Pi'en til at beholde hændelserne og prøve igen senere.
 const privateHeaders = { "Cache-Control": "private, no-store" };
+const allowed = perMinute(240);
 const empty = (status: number, extra: Record<string, string> = {}) =>
   new Response(null, { status, headers: { ...privateHeaders, ...extra } });
 const unauthorized = () => empty(401, { "WWW-Authenticate": 'Bearer realm="pi"' });
@@ -16,6 +18,7 @@ export async function POST(request: Request) {
     const db = getDb();
     const owner = await findCabinetByToken(db, token);
     if (!owner) return unauthorized();
+    if (!allowed(owner.id)) return empty(429, { "Retry-After": "60" });
     if (!isJsonRequest(request)) return empty(415);
     const bytes = await boundedBody(request, maxBodyBytes);
     if (!bytes) return empty(413);

@@ -5,6 +5,7 @@ import { migrate } from "drizzle-orm/postgres-js/migrator";
 import { hashPassword } from "better-auth/crypto";
 import { connectDatabase, type Database } from "../db/client.ts";
 import { account, cabinet, user } from "../db/schema.ts";
+import { pruneMonitoring } from "../lib/cabinet-monitoring.ts";
 import { hashToken } from "../lib/pi-ingest.ts";
 import { cabinetTokenInput, newAdminInput } from "../lib/validation.ts";
 
@@ -49,6 +50,14 @@ async function operate() {
     if (process.argv[2] === "migrate") {
       await migrate(db, { migrationsFolder: process.env.MIGRATIONS_FOLDER ?? "./drizzle" });
       console.log("Migrationer gennemført.");
+    } else if (process.argv[2] === "prune-monitoring") {
+      let total = 0;
+      let removed: number;
+      do {
+        removed = await pruneMonitoring(db);
+        total += removed;
+      } while (removed === 10_000);
+      console.log(`Slettede telemetriobservationer: ${total}`);
     } else if (process.argv[2] === "create-admin") {
       const [, , , email, name] = process.argv;
       let password = "";

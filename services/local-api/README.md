@@ -29,7 +29,7 @@ API'et har ingen login. Bind det derfor kun til `127.0.0.1`. Det må ikke ekspon
 
 ## MQTT
 
-Tjenesten lytter på `locker/<id>/status`, `state`, `climate` og `event`. Telemetri videresendes til central API med de oprindelige schema 3-felter. Hændelser på `event` journalføres lokalt. Brug de præcise formater og fejltilstande fra [MQTT-aftalen](../../docs/MQTT.md).
+Tjenesten lytter på `locker/<id>/status`, `state`, `climate` og `event`. Klima og lågetilstand fra brokerens retained-lager bruges ikke som nye målinger. Pi sender desuden et direkte HTTPS-heartbeat ca. hvert 30. sekund, når central API er konfigureret. Ved Pi-opdatering før en central API uden schema 3 sættes `CENTRAL_API_SCHEMA3=0`, så sensordata bliver i SQLite, mens tidligere aftalte hændelser fortsat sendes. Klima og tilstand følger den holdbare SQLite-udbakke med retry, og afsluttede poster for de to emner ryddes efter syv dage. Telemetri videresendes til central API med de oprindelige schema 3-felter. Hændelser på `event` journalføres lokalt. Brug de præcise formater og fejltilstande fra [MQTT-aftalen](../../docs/MQTT.md).
 
 De lokale topics `kamera/resultat`, `pi/forbindelse` og `laas/status` bruger `udlaansskab/<skab>/…`. Tjenesten melder selv `backend/forbindelse` som ren tekst `online` eller `offline` med Last Will.
 

@@ -4,6 +4,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { connectDatabase } from "../db/client";
 import { account, cabinet, cabinetObservation, equipment, event, loan, session, user } from "../db/schema";
 import { createAuth } from "../lib/auth";
+import { changeClimateLimits } from "../lib/cabinet-climate";
+import { cabinetClimateHistory, monitorCabinets, pruneMonitoring } from "../lib/cabinet-monitoring";
 import { describeCabinetState } from "../lib/cabinet-state";
 import { changeEquipment, dashboardMetrics, findEquipment, latestCabinetReadings, listCabinets, listEquipment, listEvents, listLoans, listUsers, readData } from "../lib/data";
 import { findCabinetByToken, receiveObservations } from "../lib/pi-ingest";
@@ -296,6 +298,12 @@ describe.skipIf(!ownerUrl || !appUrl)("isoleret PostgreSQL 17 med migreret tom d
     expect(readings.state?.data).toEqual(native[1].data);
     expect(describeCabinetState(readings, (date) => date.toISOString(), now))
       .toMatchObject({ door: { label: "Åben" }, esp32: { label: "Online" } });
+    await receiveObservations(runtime!.db, testskab!, { skab: "testskab", haendelser: [{
+      ...native[1], haendelse_uuid: randomUUID(), modtaget_utc: "2026-11-28T11:59:58Z",
+      data: { ...native[1].data, door_known: false, door_closed: false },
+    }] }, now);
+    const lastDoor = (await monitorCabinets(runtime!.db, now)).find(({ id }) => id === testskab!.id)?.hardware.door;
+    expect(lastDoor).toMatchObject({ label: "Ukendt", detail: expect.stringContaining("Sidst målt: Åben") });
     // Runtime-rollen kan hverken ændre tokens, skabsnavne eller gemte observationer.
     await expect(runtime!.db.update(cabinet).set({ ingestTokenHash: null }).where(eq(cabinet.id, testskab!.id))).rejects.toThrow();
     await expect(runtime!.db.update(cabinet).set({ slug: "andetskab2" }).where(eq(cabinet.id, testskab!.id))).rejects.toThrow();
@@ -322,6 +330,92 @@ describe.skipIf(!ownerUrl || !appUrl)("isoleret PostgreSQL 17 med migreret tom d
     expect(await findCabinetByToken(runtime!.db, rotated)).toBeNull();
     await expect(revokeCabinetToken(owner!.db, { slug: "findesikke" })).rejects.toThrow("findes ikke");
     await expect(issueCabinetToken(owner!.db, { slug: "Skab 1" })).rejects.toThrow();
+  });
+
+
+  it("gemmer klimahistorik, begrænser retention og logger kun aktuelle tilstandsskift", async () => {
+    const db = runtime!.db;
+    const admin = (await listUsers(db)).find((member) => member.role === "admin" && member.active)!;
+    const token = await issueCabinetToken(owner!.db, { slug: "klimaskab" });
+    const target = (await findCabinetByToken(db, token))!;
+    const now = new Date();
+    const send = async (...haendelser: object[]) => receiveObservations(db, target, { skab: target.slug, haendelser }, now);
+    const sample = (seconds: number, temp_c: number, humidity_pct = 43) => ({
+      haendelse_uuid: randomUUID(), emne: "climate", skab: target.slug,
+      modtaget_utc: new Date(+now - seconds * 1000).toISOString(),
+      data: { schema: 3, locker_id: "01", boot_id: "a".repeat(32), temp_c, humidity_pct,
+        sample_unix_s: Math.floor((+now - seconds * 1000) / 1000) },
+    });
+    const levels = async () => (await monitorCabinets(db, now)).find(({ id }) => id === target.id)!;
+    const audit = () => db.select().from(event).where(eq(event.objectId, target.id));
+
+    expect((await levels()).climate).toBeNull();
+    expect((await cabinetClimateHistory(db, target.id, "hour", now)).points).toEqual([]);
+    const critical = sample(70, 42);
+    await send(critical);
+    await send(critical);
+    await send(sample(50, 39.5)); // forbliver kritisk med 1 °C hysterese
+    // Pi-tid ligger efter den nyeste måling, men sensorens måletid ligger før.
+    await send({ ...sample(60, 22), modtaget_utc: new Date(+now - 1000).toISOString() });
+    expect((await levels()).climate?.temperature).toMatchObject({ value: 39.5, level: "critical" });
+    expect((await audit()).map((r) => r.type)).toEqual(["cabinet_climate_changed"]);
+    await send(sample(40, 39));
+    expect((await levels()).climate?.temperature.level).toBe("warning");
+    const result = await cabinetClimateHistory(db, target.id, "hour", now);
+    expect(result.temperature).toEqual({ min: 22, max: 42, avg: (42 + 39.5 + 22 + 39) / 4 });
+    expect(result.humidity).toEqual({ min: 43, max: 43, avg: 43 });
+    expect((await monitorCabinets(db, new Date(+now + 120_000))).find(({ id }) => id === target.id)?.climate?.stale)
+      .toBe(true);
+    await expect(changeClimateLimits(db, { id: borrowerId, role: "borrower" }, target.id, {})).rejects.toThrow();
+    await expect(changeClimateLimits(db, admin, target.id, { tempWarning: 50, tempCritical: 40,
+      humidityWarning: 65, humidityCritical: 80 })).rejects.toThrow();
+    const limits = { tempWarning: 48, tempCritical: 50, humidityWarning: 65, humidityCritical: 80 };
+    await changeClimateLimits(db, admin, target.id, limits, now);
+    await changeClimateLimits(db, admin, target.id, limits, now);
+    expect((await levels()).climate?.temperature.level).toBe("normal");
+    const activities = await audit();
+    expect(activities.filter((r) => r.type === "cabinet_thresholds_updated")).toMatchObject([{ userId: admin.id }]);
+    expect(activities.filter((r) => r.type === "cabinet_climate_changed")).toHaveLength(3);
+
+    await owner!.db.insert(cabinetObservation).values({ id: randomUUID(), cabinetId: target.id, topic: "climate",
+      data: critical.data, observedAt: new Date(+now - 91 * 86_400_000) });
+    await expect(pruneMonitoring(db)).rejects.toThrow();
+    expect(await pruneMonitoring(owner!.db)).toBeGreaterThanOrEqual(1);
+    expect((await cabinetClimateHistory(db, target.id, "week", now)).temperature).toEqual(result.temperature);
+  });
+
+
+  it("afgrænser heartbeat med Azure-tid og behandler klimabatches i præcis målerækkefølge", async () => {
+    const db = runtime!.db;
+    const admin = (await listUsers(db)).find((member) => member.role === "admin" && member.active)!;
+    const token = await issueCabinetToken(owner!.db, { slug: "vantid" });
+    const target = (await findCabinetByToken(db, token))!;
+    const now = new Date();
+    const prefix = new Date(+now - 1000).toISOString().slice(0, -5);
+    const climate = (micros: string, temp_c: number) => ({
+      haendelse_uuid: randomUUID(), emne: "climate", skab: target.slug,
+      modtaget_utc: `${prefix}.${micros}Z`,
+      data: { schema: 3, locker_id: "01", boot_id: "a".repeat(32), temp_c, humidity_pct: 43 },
+    });
+    const first = climate("123100", 42);
+    const next = climate("123300", 39);
+    const heartbeat = { haendelse_uuid: randomUUID(), skab: target.slug, emne: "pi/heartbeat", data: {},
+      modtaget_utc: new Date(+now + 45_000).toISOString() };
+    const send = async (...haendelser: object[]) => receiveObservations(db, target, { skab: target.slug, haendelser }, now);
+    await changeClimateLimits(db, admin, target.id, { tempWarning: 31, tempCritical: 40,
+      humidityWarning: 65, humidityCritical: 80 }, now);
+    const before = (await monitorCabinets(db, now)).find(({ id }) => id === target.id)!;
+    expect(before.climate).toBeNull();
+    expect(before.limits.tempWarning).toBe(31);
+    expect(before.hardware).toMatchObject({ esp32: { label: "Ukendt" }, pi: { label: "Ukendt" } });
+    await send(heartbeat, first, { ...first, data: { ...first.data, temp_c: 22 } });
+    await send(next, climate("123200", 41));
+    const read = async (when: Date) => (await monitorCabinets(db, when)).find(({ id }) => id === target.id)!;
+    const current = await read(now);
+    expect(current.lastContact).toBe(now.toISOString());
+    expect(current.climate?.temperature).toMatchObject({ value: 39, level: "warning" });
+    expect((await read(new Date(+now + 90_001))).hardware.pi.label).toBe("Offline");
+    expect(await db.select().from(event).where(eq(event.objectId, target.id))).toHaveLength(3);
   });
 
 });

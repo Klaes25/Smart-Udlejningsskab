@@ -3,6 +3,7 @@
 #
 #   sudo ./opsaet-mosquitto.sh --navn <pi-navn> --ip <pi-ip>
 #   sudo ./opsaet-mosquitto.sh --navn <pi-navn> --ip <pi-ip> --forny-certifikater
+#   Tilføj --behold-locker-login, hvis ESP32 bruger en eksisterende locker-<id>-konto.
 #   ./opsaet-mosquitto.sh --rod /tmp/test --navn localhost --port-lokal 18831 --port-tls 18883   # test uden root
 #
 # Laver (eller genbruger):
@@ -20,6 +21,7 @@ set -euo pipefail
 MAPPE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SKAB=skab1
 ESP32_ID=01
+BEHOLD_LOCKER_LOGIN=0
 BRUGER="${SUDO_USER:-$(id -un)}"
 ROD=""
 PORT_LOKAL=1883
@@ -32,6 +34,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --skab) SKAB="$2"; shift ;;
     --esp32-id) ESP32_ID="$2"; shift ;;
+    --behold-locker-login) BEHOLD_LOCKER_LOGIN=1 ;;
     --navn) NAVNE+=("$2"); shift ;;
     --ip) IPER+=("$2"); shift ;;
     --bruger) BRUGER="$2"; shift ;;
@@ -68,6 +71,13 @@ ETC="$ROD/etc"
 CERTS="$ETC/mosquitto/certs"
 CA_MAPPE="$ETC/udlaansskab/ca"
 UDL="$ETC/udlaansskab"
+ESP_BRUGER="esp32-$SKAB"
+if [[ $BEHOLD_LOCKER_LOGIN == 1 ]]; then
+  ESP_BRUGER="locker-$ESP32_ID"
+  [[ -f "$ETC/mosquitto/udlaansskab.passwd" ]] &&
+    grep -q "^$ESP_BRUGER:" "$ETC/mosquitto/udlaansskab.passwd" ||
+    fejl "--behold-locker-login kræver konto $ESP_BRUGER i brokerens eksisterende passwordfil"
+fi
 umask 077
 mkdir -p "$CERTS" "$CA_MAPPE" "$ETC/mosquitto/conf.d" "$UDL"
 
@@ -133,9 +143,8 @@ tjeneste_login() {  # tjeneste_login <mqtt-bruger> <env-fil>
 tjeneste_login pi-local-api local-api.env
 tjeneste_login pi-kamera kamera.env
 
-ESP_BRUGER="esp32-$SKAB"
 ESP_FIL="$UDL/$ESP_BRUGER.txt"
-if [[ -f "$ESP_FIL" ]] && grep -q "^$ESP_BRUGER:" "$PASSWD"; then
+if grep -q "^$ESP_BRUGER:" "$PASSWD"; then
   echo "Genbruger login for $ESP_BRUGER"
 else
   pw="$(saet_password "$ESP_BRUGER")"
@@ -149,13 +158,13 @@ else
   } > "$ESP_FIL"
   echo "Lavede login for $ESP_BRUGER i $ESP_FIL"
 fi
-ejer root:root 600 "$ESP_FIL"
+if [[ -f "$ESP_FIL" ]]; then ejer root:root 600 "$ESP_FIL"; fi
 ejer root:mosquitto 640 "$PASSWD"
 
 # ---------- konfiguration og ACL ----------
 printf 'ESP32_LOCKER_ID=%s\n' "$ESP32_ID" > "$UDL/esp32-mqtt.env"
 ejer "root:$BRUGER" 640 "$UDL/esp32-mqtt.env"
-sed -e "s|@SKAB@|$SKAB|g" -e "s|@ESP32_ID@|$ESP32_ID|g" \
+sed -e "s|@SKAB@|$SKAB|g" -e "s|@ESP32_ID@|$ESP32_ID|g" -e "s|@ESP32_USER@|$ESP_BRUGER|g" \
   "$MAPPE/mosquitto/udlaansskab.acl.in" > "$ETC/mosquitto/udlaansskab.acl"
 sed -e "s|@ETC@|$ETC|g" -e "s|@PORT_LOKAL@|$PORT_LOKAL|g" -e "s|@PORT_TLS@|$PORT_TLS|g" \
   "$MAPPE/mosquitto/udlaansskab.conf.in" > "$ETC/mosquitto/conf.d/udlaansskab.conf"
@@ -183,4 +192,4 @@ done
 echo
 echo "Færdig. Åbn kun port $PORT_TLS i firewallen for skabets net, fx:"
 echo "  sudo ufw allow from 10.0.0.0/24 to any port $PORT_TLS proto tcp"
-echo "ESP32-login ligger i $ESP_FIL (kun root kan læse den)."
+if [[ -f "$ESP_FIL" ]]; then echo "ESP32-login ligger i $ESP_FIL (kun root kan læse den)."; fi

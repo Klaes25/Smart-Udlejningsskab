@@ -130,6 +130,10 @@ Med syntetiske ESP32-beskeder bestod prøven af Mosquitto med TLS, afvisning af 
 
 Den særskilte Azure-testbackend `skab-pi-dev` kører med migration `0004_esp32_observations`. HTTPS-modtageren kvitterede for schema 3 via Pi-tjenestens normale HTTPS-afsender, og de 14 eksisterende observationer var bevaret. Prøven genbrugte eksisterende hændelses-id'er for at teste modtagelse og idempotens uden at tilføje testmålinger til skabets historik. Opdatering af den fysiske Pi og en måling fra selve lågen afventer adgang til skabet.
 
+## Skabsovervågning og klima · 5. december 2026
+
+Administrationspanelet viser DHT22, låge, særskilt låsepositionsmåling samt hver sin forbindelsesstatus for Raspberry Pi og ESP32. Historik bruger de samme observationer, som Pi gemmer under internetudfald. Konfigurerbare klimagrænser og tilstandsskift journalføres centralt. Den fysiske prøve koordineres med Pi- og firmwareansvarlige efter gennemgang af kontrakten. [Teknisk rapport](CABINET_MONITORING.md) · [MQTT-aftale](MQTT.md)
+
 ## Åbne beslutninger og næste milepæle
 
 - Aftal kontogendannelse, administrator-MFA, datalagring og godkendt backup-/restore-proces, før persondata lægges ind i et delt miljø.

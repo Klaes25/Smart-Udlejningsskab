@@ -38,3 +38,11 @@ Modellen bruger STRIDE til at vurdere spoofing (S), manipulation (T), benægtels
 | Fremtid · G4–G6 | D/T. Strøm- eller netværksnedbrud, gamle køelementer eller fejltilstand medfører uønsket oplåsning eller manglende nødadgang. | Middel | Høj | Ingen automatisk oplåsning ved kommunikationsfejl. Afprøv sikker tilstand og fysisk nødadgang. |
 
 Inden hardware tilsluttes, skal gruppen fastlægge ansvar og test for hver kritisk grænse og gennemgå modellen ved ændringer i adgang, transport og låsestyring.
+
+
+### Tilføjelse for kabinetovervågning
+
+- Replay af retained sensortelemetri og gamle HTTPS-heartbeats håndteres med retained-filtrering, separate tidsfrister og UUID-idempotens.
+- Forfalsket identitet og fejlformede værdier håndteres med TLS, MQTT-ACL, afgrænset Pi-token, firmware-ID og validering i begge modtagere.
+- Uautoriserede grænseændringer håndteres med origin- og rollecheck. Aktør og ændring journalføres atomisk. Målinger kan alene skifte en informativ alarmtilstand.
+- Høj belastning begrænses med maksimal requeststørrelse, indeksopslag, afgrænsede historikintervaller og proceslokal rate limiting for godkendte identiteter. Infrastrukturens limiter dækker den eksterne tillidsgrænse.

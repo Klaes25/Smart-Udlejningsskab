@@ -75,3 +75,66 @@ def test_esp32_kvitterer_kun_for_gemte_journalhaendelser(tmp_path):
     assert client.publish.call_args.kwargs == {"qos": 1, "retain": False}
     assert modtager.status()["afvist"] == 1
     assert udbakke.hent_klar(sti) == []
+
+
+def test_klima_afviser_retained_manipulerede_og_forkerte_beskeder(tmp_path):
+    from datetime import datetime, timezone
+
+    sti = tmp_path / "test.db"
+    database.opret(sti)
+    modtager = MqttModtager(Indstillinger(db_sti=sti))
+    client = Mock()
+    klima = {**HEADER, "temp_c": 22.4, "humidity_pct": 43, "sample_uptime_ms": 1,
+             "sample_unix_s": int(datetime.now(timezone.utc).timestamp())}
+    modtag(modtager, client, "climate", klima, retained=True)
+    for patch in ({"temp_c": True}, {"temp_c": float("nan")}, {"temp_c": float("inf")}, {"temp_c": -40.1},
+                  {"temp_c": 80.1}, {"humidity_pct": "43"}, {"humidity_pct": -1}, {"humidity_pct": 101},
+                  {"locker_id": "02"}, {"skab": "andet"}, {"sample_uptime_ms": -1},
+                  {"sample_unix_s": klima["sample_unix_s"] - 61}):
+        modtag(modtager, client, "climate", {**klima, **patch})
+    assert modtager.status()["afvist"] == 12
+    assert udbakke.hent_klar(sti) == []
+    modtag(modtager, client, "climate", klima)
+    # Selv efter procesgenstart skal samme måling have samme identitet.
+    modtag(MqttModtager(Indstillinger(db_sti=sti)), client, "climate", {**klima, "temp_c": 30})
+    raekker = udbakke.hent_klar(sti)
+    assert len(raekker) == 1
+    assert raekker[0]["data"] == klima
+
+
+def test_smartlocker_v3_uden_utc_modtages_live_og_bevarer_identitet(tmp_path):
+    sti = tmp_path / "test.db"
+    database.opret(sti)
+    modtager = MqttModtager(Indstillinger(db_sti=sti))
+    client = Mock()
+    klima = {**HEADER, "temp_c": 22.4, "humidity_pct": 43, "sample_uptime_ms": 31_411}
+    modtag(modtager, client, "climate", klima, retained=True)
+    assert udbakke.hent_klar(sti) == []
+    modtag(modtager, client, "climate", klima)
+    modtag(modtager, client, "climate", klima)
+    modtager._paa_besked(client, None, SimpleNamespace(
+        topic="locker/01/climate", retain=False,
+        payload=json.dumps(klima).encode().replace(b'"temp_c":', b'"temp_c": 80, "temp_c":', 1),
+    ))
+    [raekke] = udbakke.hent_klar(sti)
+    assert raekke["data"] == klima
+    assert modtager.status()["afvist"] == 1
+
+
+def test_aeldre_mqtt_aftale_videresender_kun_live_sensordata_fra_eget_skab(tmp_path):
+    sti = tmp_path / "test.db"
+    database.opret(sti)
+    modtager = MqttModtager(Indstillinger(db_sti=sti))
+    client = Mock()
+    door = SimpleNamespace(topic="udlaansskab/skab1/laage/status", payload=b'{"lukket":true}', retain=True)
+    link = SimpleNamespace(topic="udlaansskab/skab1/arduino/forbindelse", payload=b'online', retain=True)
+    for msg in (door, link):
+        modtager._paa_besked(client, None, msg)
+    assert udbakke.hent_klar(sti) == []
+    modtager._paa_besked(client, None, SimpleNamespace(
+        topic="udlaansskab/skab2/laage/status", payload=door.payload, retain=False))
+    for msg in (link, door):
+        msg.retain = False
+        modtager._paa_besked(client, None, msg)
+    assert [r["emne"] for r in udbakke.hent_klar(sti)] == ["arduino/forbindelse", "laage/status"]
+    assert modtager.status()["afvist"] == 1

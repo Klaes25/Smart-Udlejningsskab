@@ -4,26 +4,35 @@
 
 user pi-local-api
 topic read udlaansskab/@SKAB@/kamera/resultat
+topic read udlaansskab/@SKAB@/laage/status
+topic read udlaansskab/@SKAB@/arduino/forbindelse
 topic read udlaansskab/@SKAB@/laas/status
 topic read udlaansskab/@SKAB@/pi/forbindelse
 topic write udlaansskab/@SKAB@/backend/forbindelse
 topic read locker/@ESP32_ID@/status
 topic read locker/@ESP32_ID@/state
+# DHT22. Bevar firmwaretopic og giv kun local-api læseadgang.
 topic read locker/@ESP32_ID@/climate
 topic read locker/@ESP32_ID@/event
 topic write locker/@ESP32_ID@/event/ack
 
 user pi-kamera
+topic read udlaansskab/@SKAB@/laage/status
 topic read udlaansskab/@SKAB@/kamera/anmodning
 topic read locker/@ESP32_ID@/status
 topic read locker/@ESP32_ID@/state
 topic write udlaansskab/@SKAB@/kamera/resultat
 topic write udlaansskab/@SKAB@/pi/forbindelse
 
-user esp32-@SKAB@
+user @ESP32_USER@
+topic write udlaansskab/@SKAB@/laage/status
+topic write udlaansskab/@SKAB@/arduino/forbindelse
+topic write udlaansskab/@SKAB@/laas/svar
+topic read udlaansskab/@SKAB@/laas/kommando
 topic write udlaansskab/@SKAB@/laas/status
 topic write locker/@ESP32_ID@/status
 topic write locker/@ESP32_ID@/state
+# Kun skabets ESP32 må publicere DHT22-målinger.
 topic write locker/@ESP32_ID@/climate
 topic write locker/@ESP32_ID@/event
 topic read locker/@ESP32_ID@/event/ack

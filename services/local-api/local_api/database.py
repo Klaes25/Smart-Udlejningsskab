@@ -86,6 +86,11 @@ def gem(sti: Path, skab: str, obs: Observation, *, forny_efter: int | None = Non
     conn = _forbind(sti)
     try:
         with conn:  # én transaktion: tilstand og hændelse gemmes samlet eller slet ikke
+            conn.execute("BEGIN IMMEDIATE")
+            if obs.haendelse_id and conn.execute(
+                "SELECT 1 FROM haendelser WHERE haendelse_id = ?", (obs.haendelse_id,)
+            ).fetchone():
+                return False
             if obs.tilstand is not None:
                 raekke = conn.execute(
                     "SELECT vaerdi, opdateret_utc FROM tilstand WHERE skab = ? AND emne = ?", (skab, obs.emne)
@@ -111,7 +116,8 @@ def gem(sti: Path, skab: str, obs: Observation, *, forny_efter: int | None = Non
             cur = conn.execute(
                 "INSERT OR IGNORE INTO haendelser (uuid, haendelse_id, skab, emne, data_json, modtaget_utc) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
-                (str(uuid.uuid4()), obs.haendelse_id, skab, obs.emne, data_json, nu.isoformat()),
+                (str(uuid.uuid5(uuid.NAMESPACE_URL, "udlaansskab/" + obs.haendelse_id))
+                 if obs.emne == "climate" and obs.haendelse_id else str(uuid.uuid4()), obs.haendelse_id, skab, obs.emne, data_json, nu.isoformat()),
             )
             return cur.rowcount == 1
     finally:

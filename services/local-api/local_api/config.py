@@ -23,6 +23,7 @@ class Indstillinger:
     central_api_url: str | None = None   # None = ingen videresendelse, hændelser venter i udbakken
     central_api_token: str | None = field(default=None, repr=False)
     central_api_ca_cert: str | None = None
+    central_api_schema3: bool = True
     videresend_interval: float = 5.0
     esp32_locker_id: str = "01"
 
@@ -63,6 +64,7 @@ class Indstillinger:
             central_api_url=os.getenv("CENTRAL_API_URL") or None,
             central_api_token=os.getenv("CENTRAL_API_TOKEN") or None,
             central_api_ca_cert=os.getenv("CENTRAL_API_CA_CERT") or None,
+            central_api_schema3=os.getenv("CENTRAL_API_SCHEMA3", "1") != "0",
             videresend_interval=float(os.getenv("VIDERESEND_INTERVAL", "5")),
             esp32_locker_id=os.getenv("ESP32_LOCKER_ID", "01"),
         )

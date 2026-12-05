@@ -73,3 +73,5 @@ npx playwright show-report                     # rapport ved fejl
 ```
 
 Kræver Docker og imaget `postgres:17-bookworm`. Testene kan ikke køres mod en database med driftsdata: konfigurationen afviser at starte uden scriptet.
+
+Skabsovervågning, fysisk test og migrationsrækkefølge er beskrevet i den tekniske rapport. [Skabsovervågning](docs/CABINET_MONITORING.md)

@@ -26,7 +26,7 @@ import signal
 import time
 
 from udlaan_ml.anmodning import (
-    UgyldigAnmodning, fejlsvar, fortolk_anmodning, fortolk_esp32,
+    UgyldigAnmodning, fejlsvar, fortolk_anmodning, fortolk_esp32, fortolk_laage_status,
 )
 from udlaan_ml.classifier import BilledKlassifikator
 from udlaan_ml.workflow import registrer_aflevering
@@ -39,6 +39,7 @@ class KameraTjeneste:
     def __init__(self, args):
         self.args = args
         base = f"udlaansskab/{args.skab}"
+        self.topic_legacy_laage = f"{base}/laage/status"
         self.topic_anmodning = f"{base}/kamera/anmodning"
         self.topic_resultat = f"{base}/kamera/resultat"
         self.esp32_id = os.getenv("ESP32_LOCKER_ID", "01")
@@ -60,6 +61,7 @@ class KameraTjeneste:
             log.info("Kamera klar (fokus: %s)",
                      "autofokus" if args.lens_position is None else f"låst {args.lens_position}")
 
+        self._har_schema3 = False
         self._online_boot: str | None = None
         self._laage: tuple[bool, float] | None = None
         # Anmodninger fra MQTT-tråden behandles i hovedtråden (kamera og model er langsomme).
@@ -99,7 +101,8 @@ class KameraTjeneste:
             return
         log.info("Forbundet til broker %s:%s", self.args.host, self.args.port)
         # Abonnér her (ikke kun ved start), så det også sker efter en genforbindelse.
-        client.subscribe([(self.topic_anmodning, 1), (self.topic_esp32_status, 1), (self.topic_esp32_state, 1)])
+        client.subscribe([(self.topic_anmodning, 1), (self.topic_esp32_status, 1),
+                          (self.topic_esp32_state, 1), (self.topic_legacy_laage, 1)])
         client.publish(self.topic_forbindelse, "online", qos=1, retain=True)
 
     def _paa_besked(self, client, userdata, msg):
@@ -108,6 +111,10 @@ class KameraTjeneste:
             self.koe.put(msg.payload)
         elif msg.topic == self.topic_esp32_status:
             data = fortolk_esp32(msg.payload, self.esp32_id)
+            if data and type(data.get("online")) is bool:
+                if not self._har_schema3:
+                    self._laage = None
+                self._har_schema3 = True
             boot = data["boot_id"] if data and data.get("online") is True else None
             if boot != self._online_boot or boot is None:
                 self._laage = None
@@ -119,6 +126,9 @@ class KameraTjeneste:
                 self._laage = (data["door_closed"], time.monotonic())
             else:
                 self._laage = None
+        elif msg.topic == self.topic_legacy_laage and not self._har_schema3 and not msg.retain:
+            lukket = fortolk_laage_status(msg.payload)
+            self._laage = (lukket, time.monotonic()) if lukket is not None else None
 
     def _laage_er_lukket(self) -> bool:
         maaling = self._laage

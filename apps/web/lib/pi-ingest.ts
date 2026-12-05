@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
-import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import type { Database } from "../db/client.ts";
 import { cabinet, cabinetObservation, observationTopics } from "../db/schema.ts";
+import { latestClimate, lockClimate, updateClimateAlerts } from "./cabinet-climate.ts";
+import { climateRetentionMs } from "./climate.ts";
 import { esp32Telemetry } from "./esp32-mqtt.ts";
 
 // Modtagelse af observationer fra Pi-tjenesten (services/local-api). Alt fra Pi'en er utroværdigt
@@ -15,7 +17,7 @@ const maxClockSkewMs = 5 * 60 * 1000;
 
 const slug = z.string().regex(/^[a-z0-9_]{1,32}$/);
 const mqttId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
-// Pi'en sender uuid4 med små bogstaver. Kvitteringen gentager præcis den sendte tekst.
+// Pi'en sender UUID med små bogstaver. Kvitteringen gentager præcis den sendte tekst.
 const eventId = z.uuid().regex(/^[0-9a-f-]+$/);
 const connection = z.strictObject({ status: z.enum(["online", "offline"]) });
 
@@ -26,6 +28,7 @@ const dataByTopic = {
   "laas/status": z.strictObject({ laast: z.boolean() }),
   "arduino/forbindelse": connection,
   "pi/forbindelse": connection,
+  "pi/heartbeat": z.strictObject({}),
   "kamera/resultat": z.looseObject({
     anmodning_id: mqttId,
     status: z.enum(["GODKENDT", "AFVENTER_KONTROL", "AFVENTER_LAAGE", "FEJL"]),
@@ -43,7 +46,7 @@ const eventInput = z.object({
   modtaget_utc: z.iso.datetime({ offset: true }),
 });
 
-export interface IngestCabinet { id: string; slug: string }
+export interface IngestCabinet { id: string; slug: string; esp32LockerId?: string }
 export interface Receipt {
   modtaget: string[];
   afvist: { haendelse_uuid: string; aarsag: string }[];
@@ -61,9 +64,9 @@ export function bearerToken(header: string | null): string | null {
 }
 
 export async function findCabinetByToken(db: Database, token: string): Promise<IngestCabinet | null> {
-  const [found] = await db.select({ id: cabinet.id, slug: cabinet.slug }).from(cabinet)
+  const [found] = await db.select({ id: cabinet.id, slug: cabinet.slug, esp32LockerId: cabinet.esp32LockerId }).from(cabinet)
     .where(eq(cabinet.ingestTokenHash, hashToken(token))).limit(1);
-  return found?.slug ? { id: found.id, slug: found.slug } : null;
+  return found?.slug ? { id: found.id, slug: found.slug, esp32LockerId: found.esp32LockerId } : null;
 }
 
 export function checkEvent(raw: unknown, owner: IngestCabinet, now: Date): Checked {
@@ -79,8 +82,24 @@ export function checkEvent(raw: unknown, owner: IngestCabinet, now: Date): Check
   if (!dataByTopic[event.emne].safeParse(event.data).success) return { ok: false, id: observationId, reason: "Ugyldige data for emnet" };
   if (Buffer.byteLength(JSON.stringify(event.data)) > maxDataBytes) return { ok: false, id: observationId, reason: "Data er for store" };
   if (Date.parse(event.modtaget_utc) > now.getTime() + maxClockSkewMs) return { ok: false, id: observationId, reason: "Tidspunktet ligger i fremtiden" };
+  const receivedMs = Date.parse(event.modtaget_utc);
+  const sample = event.emne === "climate" ? esp32Telemetry.climate.parse(event.data) : null;
+  if ((sample || event.emne === "status" || event.emne === "state")
+      && event.data.locker_id !== (owner.esp32LockerId ?? "01")) {
+    return { ok: false, id: observationId, reason: "Forkert ESP32-id" };
+  }
+  const sampleMs = sample?.sample_unix_s === undefined ? receivedMs : sample.sample_unix_s * 1000;
+  if (sample && (sampleMs < now.getTime() - climateRetentionMs || Math.abs(sampleMs - receivedMs) > 60_000
+      || sampleMs > now.getTime() + 30_000)) {
+    return { ok: false, id: observationId, reason: "Ugyldig eller udløbet måletid" };
+  }
+  if (event.emne === "pi/heartbeat" && Math.abs(receivedMs - now.getTime()) > 60_000) {
+    return { ok: false, id: observationId, reason: "Heartbeat er udløbet" };
+  }
   // PostgreSQL fortolker selve teksten, så Pi'ens mikrosekunder bevares (Date har kun millisekunder).
-  const observedAt = sql`${event.modtaget_utc}::timestamptz`;
+  const timestamp = event.emne === "pi/heartbeat" && receivedMs > now.getTime() ? now.toISOString()
+    : sample?.sample_unix_s === undefined ? event.modtaget_utc : new Date(sampleMs).toISOString();
+  const observedAt = sql`${timestamp}::timestamptz`;
   return { ok: true, value: { id: observationId, cabinetId: owner.id, topic: event.emne, data: event.data, observedAt } };
 }
 
@@ -97,7 +116,9 @@ export async function receiveObservations(db: Database, owner: IngestCabinet, ra
   const rejected = new Map<string, string>();
   for (const item of batch.data.haendelser) {
     const checked = checkEvent(item, owner, now);
-    if (checked.ok) accepted.set(checked.value.id, checked.value);
+    if (checked.ok) {
+      if (!accepted.has(checked.value.id)) accepted.set(checked.value.id, checked.value);
+    }
     else if (checked.id && !accepted.has(checked.id)) rejected.set(checked.id, checked.reason);
   }
   for (const id of accepted.keys()) rejected.delete(id);
@@ -106,15 +127,31 @@ export async function receiveObservations(db: Database, owner: IngestCabinet, ra
   if (accepted.size) {
     const values = [...accepted.values()];
     await db.transaction(async (tx) => {
+      const climate = values.some((value) => value.topic === "climate") ? await lockClimate(tx, owner.id) : null;
+      const priorClimate = climate ? await latestClimate(tx, owner.id) : undefined;
       const inserted = await tx.insert(cabinetObservation).values(values).onConflictDoNothing()
-        .returning({ id: cabinetObservation.id });
+        .returning({ id: cabinetObservation.id, topic: cabinetObservation.topic });
       const ids = values.map((value) => value.id);
       const existing = await tx.select({ id: cabinetObservation.id }).from(cabinetObservation)
         .where(and(eq(cabinetObservation.cabinetId, owner.id), inArray(cabinetObservation.id, ids)));
       for (const row of existing) stored.add(row.id);
-      if (inserted.length) {
+      const climateIds = inserted.filter((row) => row.topic === "climate").map((row) => row.id);
+      if (climate && climateIds.length) {
+        // Match the dashboard's order in PostgreSQL, including microseconds and equal sample times.
+        const afterPrevious = priorClimate && sql`
+          (observed_at, received_at, id) > (
+            select observed_at, received_at, id from ${cabinetObservation} where id = ${priorClimate.id}
+          )
+        `;
+        const readings = await tx.select({ data: cabinetObservation.data, observedAt: cabinetObservation.observedAt })
+          .from(cabinetObservation).where(and(inArray(cabinetObservation.id, climateIds), afterPrevious))
+          .orderBy(asc(cabinetObservation.observedAt), asc(cabinetObservation.receivedAt), asc(cabinetObservation.id));
+        await updateClimateAlerts(tx, climate, readings, now);
+      }
+      const sensorIds = inserted.filter((row) => row.topic !== "pi/heartbeat").map((row) => row.id);
+      if (sensorIds.length) {
         const latest = tx.select({ at: sql`max(${cabinetObservation.observedAt})` }).from(cabinetObservation)
-          .where(inArray(cabinetObservation.id, inserted.map((row) => row.id)));
+          .where(inArray(cabinetObservation.id, sensorIds));
         await tx.update(cabinet)
           .set({ lastObservedAt: sql`greatest(${cabinet.lastObservedAt}, (${latest}))` })
           .where(eq(cabinet.id, owner.id));
@@ -127,7 +164,7 @@ export async function receiveObservations(db: Database, owner: IngestCabinet, ra
   return {
     kind: "ok",
     receipt: {
-      modtaget: [...stored],
+      modtaget: [...accepted.keys()].filter((id) => stored.has(id)),
       afvist: [...rejected].map(([id, reason]) => ({ haendelse_uuid: id, aarsag: reason })),
     },
   };

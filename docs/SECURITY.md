@@ -54,3 +54,10 @@ Kør kodegennemgang, npm audit, typecheck, lint, enheds- og relevante integratio
 ## Verifikation af webgrænsen
 
 Webappen knytter scripts til en nonce pr. request. Driften skal bevare den konfigurerede Host og den private cachepolitik. TLS-terminering og en limiter på tværs af instanser afventer en godkendt ingress. Den aktuelle rapport beskriver regressionstests, eksponeringskontrol og nødvendige godkendelser. [Sikkerhedsaudit 22. november](SECURITY_AUDIT_2026-11-22.md)
+
+
+### Skabsovervågning
+
+Det læsende `GET /api/admin/skabe` og historik kræver en aktiv administratorsession. Grænseændringer kontrollerer origin og rollen igen og låser administratorens række under den auditerede transaktion. Svarene bruger `Cache-Control: private, no-store`. Pi-modtageren kræver skabstoken og kontrollerer firmware-ID, format, måleområde og måletidsgrænser. MQTT-klienterne har skabsspecifik ACL, og ESP32 forbinder med TLS. Pi'ens SQLite-UUID for hver måling bruges gennem retries. Et heartbeat har en kort gyldighed og blandes ikke med køet historik.
+
+Godkendte Pi-identiteter er begrænset til 240 requests pr. minut. Administratorovervågning er begrænset til 90 pr. minut pr. konto. Grænserne håndhæves pr. webproces. Et afvist Pi-kald kan gensendes via den sædvanlige retry-mekanisme. Rate limiting før autentificering hører til deploymentets ingress. Klima og alarmskift har ingen adgang til fysisk styring.

@@ -57,9 +57,9 @@ Hver klient har sin egen MQTT-bruger, og ACL-filen (`mosquitto/udlaansskab.acl.i
 
 | Bruger | Må læse | Må skrive |
 | --- | --- | --- |
-| `pi-local-api` | `locker/<id>/{status,state,climate,event}` og lokale `kamera/resultat`, `laas/status`, `pi/forbindelse` | `locker/<id>/event/ack` og lokal `backend/forbindelse` |
-| `pi-kamera` | `locker/<id>/{status,state}` og lokal `kamera/anmodning` | Lokale `kamera/resultat` og `pi/forbindelse` |
-| `esp32-<skab>` | `locker/<id>/{event/ack,access/decision,capture/done,session/result,recovery/resolve}` | `locker/<id>/{status,state,climate,event}` og lokal `laas/status` til særskilt låsemåling |
+| `pi-local-api` | `locker/<id>/{status,state,climate,event}` og lokale `kamera/resultat`, `laage/status`, `laas/status`, `arduino/forbindelse`, `pi/forbindelse` | `locker/<id>/event/ack` og lokal `backend/forbindelse` |
+| `pi-kamera` | `locker/<id>/{status,state}` og lokale `kamera/anmodning` og `laage/status` | Lokale `kamera/resultat` og `pi/forbindelse` |
+| Skabets ESP32-konto | `locker/<id>/{event/ack,access/decision,capture/done,session/result,recovery/resolve}` og lokal `laas/kommando` | `locker/<id>/{status,state,climate,event}` og lokale `laage/status`, `laas/status`, `arduino/forbindelse`, `laas/svar` |
 
 De lokale topics starter med `udlaansskab/<skab>/`. Brokeropsætningen bruger `01` som firmware-ID og skriver det til `esp32-mqtt.env`. Brug `--esp32-id` ved et andet ID i firmwaren. Ingen konto må sende adgangsgodkendelser eller kameraanmodninger.
 
@@ -68,7 +68,7 @@ sudo ./opsaet-mosquitto.sh --navn <pi-navn> --navn <pi-navn>.local --ip <pi-ip>
 sudo ufw allow from 10.0.0.0/24 to any port 8883 proto tcp
 ```
 
-Brug de navne og IP'er, som ESP32 forbinder til. De kommer i certifikatet, og forbindelsen afvises, hvis navnet ikke passer. Scriptet genbruger eksisterende certifikater og passwords. `--forny-certifikater` laver både ny CA og nyt servercertifikat, så alle ESP32-enheder skal have et nyt `ca.crt`. Passwords genereres tilfældigt og vises aldrig i terminalen:
+Brug de navne og IP'er, som ESP32 forbinder til. De kommer i certifikatet, og forbindelsen afvises, hvis navnet ikke passer. Scriptet genbruger eksisterende certifikater og ESP32-passwords. Tilføj `--behold-locker-login` for en installeret ESP32 med den eksisterende bruger `locker-<id>`. Hver installation giver kun én ESP32-konto adgang. [Udrulning uden firmwareændring](../../docs/MQTT-firmware.md) `--forny-certifikater` laver både ny CA og nyt servercertifikat, så alle ESP32-enheder skal have et nyt `ca.crt`. Passwords genereres tilfældigt og vises aldrig i terminalen:
 
 - `/etc/udlaansskab/local-api.env` og `kamera.env` bruges automatisk af systemd-tjenesterne.
 - `/etc/udlaansskab/esp32-<skab>.txt` (kun root) gives til den firmwareansvarlige sammen med `/etc/mosquitto/certs/ca.crt`.

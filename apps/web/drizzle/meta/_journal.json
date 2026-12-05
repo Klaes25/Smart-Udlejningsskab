@@ -36,6 +36,13 @@
       "when": 1796379995270,
       "tag": "0004_esp32_observations",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796489413454,
+      "tag": "0005_cabinet_monitoring",
+      "breakpoints": true
     }
   ]
 }

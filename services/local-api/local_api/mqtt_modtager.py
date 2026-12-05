@@ -4,11 +4,13 @@ import logging
 import threading
 
 from local_api import database, esp32
-from local_api.beskeder import KAMERA_RESULTAT, LAAS_STATUS, UgyldigBesked, fortolk
+from local_api.beskeder import KAMERA_RESULTAT, LAAGE_STATUS, LAAS_STATUS, UgyldigBesked, fortolk
 from local_api.config import Indstillinger
 
 log = logging.getLogger("local_api.mqtt")
-PI_EMNER = (KAMERA_RESULTAT, LAAS_STATUS, "pi/forbindelse")
+ARDUINO_FORBINDELSE = "arduino/forbindelse"
+PI_EMNER = (KAMERA_RESULTAT, LAAGE_STATUS, LAAS_STATUS, ARDUINO_FORBINDELSE, "pi/forbindelse")
+FYSISKE_EMNER = (LAAGE_STATUS, LAAS_STATUS)
 
 
 class MqttModtager:
@@ -66,9 +68,13 @@ class MqttModtager:
                 emne = msg.topic.removeprefix(f"{self.ind.base_topic}/")
                 if emne not in PI_EMNER or msg.topic != f"{self.ind.base_topic}/{emne}":
                     raise UgyldigBesked("Ukendt emne")
+                if msg.retain and emne in (*FYSISKE_EMNER, ARDUINO_FORBINDELSE):
+                    self._tael("dubletter")
+                    return
                 ny = database.gem(
                     self.ind.db_sti, self.ind.skab, fortolk(emne, msg.payload),
-                    forny_efter_status=emne == LAAS_STATUS and not msg.retain,
+                    forny_efter=60 if emne in (*FYSISKE_EMNER, ARDUINO_FORBINDELSE) else None,
+                    forny_efter_status=emne == LAAS_STATUS,
                 )
         except UgyldigBesked as fejl:
             self._tael("afvist")
@@ -82,15 +88,18 @@ class MqttModtager:
         log.info("%s %s", "Gemt" if ny else "Uændret/dublet", msg.topic)
 
     def _esp32_besked(self, client, emne: str, msg) -> bool:
+        # MQTT 3.1.1 rydder RETAIN ved live-levering. SmartLocker V3 kan
+        # derfor publicere retained, uden at vi behandler brokerens replay som ny.
+        if emne in ("state", "climate") and msg.retain:
+            return False
         data = esp32.fortolk(emne, msg.payload, self.ind.esp32_locker_id)
+        if emne == "climate":
+            return database.gem(self.ind.db_sti, self.ind.skab,
+                                esp32.klimaobservation(data, self.ind.skab), forny_efter=25)
         if emne != "event":
-            # Retained state kan være fra før et udfald. Vent på den næste levende
-            # state, så dashboardet kan bruge Pi'ens modtaget_utc som friskhed.
-            if emne == "state" and msg.retain:
-                return False
             return database.gem(
                 self.ind.db_sti, self.ind.skab, esp32.observation(emne, data),
-                forny_efter=60 if emne in ("state", "climate") else None,
+                forny_efter=60 if emne == "state" else None,
                 forny_efter_status=emne == "state",
             )
         if msg.retain:

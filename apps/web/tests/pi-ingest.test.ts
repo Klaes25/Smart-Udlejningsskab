@@ -83,3 +83,20 @@ describe("receiveObservations uden database", () => {
     expect(result).toEqual({ kind: "ok", receipt: { modtaget: [], afvist: [{ haendelse_uuid: uuid, aarsag: "Forkert skab" }] } });
   });
 });
+
+it("validerer DHT22, måletid, skabsbinding og heartbeat uafhængigt", () => {
+  const values = { schema: 3, locker_id: "01", boot_id: "a".repeat(32), temp_c: -40, humidity_pct: 100,
+    sample_unix_s: Date.parse("2026-11-28T11:59:00Z") / 1000, sample_uptime_ms: 123 };
+  const sample = (data: object) => event({ emne: "climate", data });
+  expect(checkEvent(sample(values), owner, now)).toMatchObject({ ok: true });
+  for (const patch of [
+    { temp_c: -40.1 }, { temp_c: 80.1 }, { temp_c: NaN }, { temp_c: Infinity }, { temp_c: "22.4" },
+    { humidity_pct: -0.1 }, { humidity_pct: 100.1 }, { humidity_pct: false }, { extra: 1 },
+    { locker_id: "02" }, { sample_uptime_ms: -1 }, { sample_unix_s: values.sample_unix_s - 61 },
+  ]) expect(checkEvent(sample({ ...values, ...patch }), owner, now), JSON.stringify(patch)).toMatchObject({ ok: false });
+  expect(checkEvent(sample({ ...values, locker_id: "02" }), { ...owner, esp32LockerId: "02" }, now)).toMatchObject({ ok: true });
+  const heartbeat = event({ emne: "pi/heartbeat", data: {}, modtaget_utc: now.toISOString() });
+  expect(checkEvent(heartbeat, owner, now)).toMatchObject({ ok: true });
+  expect(checkEvent(heartbeat, owner, new Date(+now + 60_001))).toMatchObject({ ok: false, reason: "Heartbeat er udløbet" });
+  expect(checkEvent({ ...heartbeat, data: { online: true } }, owner, now)).toMatchObject({ ok: false });
+});
