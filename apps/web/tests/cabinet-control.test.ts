@@ -95,6 +95,21 @@ describe.skipIf(!ownerUrl || !appUrl)("skabsstyring på separat PostgreSQL 17", 
     expect(await app!.db.select().from(loan)).toHaveLength(0);
   });
 
+  it("afviser forsinket og modstridende skabstilstand uden at afvise timerens overløb", async () => {
+    const boot_id = random();
+    const before = fixtureState({ boot_id, uptime_ms: 0xfffffffe, door_closed: false });
+    expect(await calls({ kind: "sync", state: before })).toMatchObject({ recovery: null });
+    await expect(calls({ kind: "sync", state: { ...before, door_closed: true } })).rejects.toThrow("modstridende");
+    const after = { ...before, uptime_ms: 1 };
+    expect(await calls({ kind: "sync", state: after })).toMatchObject({ recovery: null });
+    expect(await calls({ kind: "sync", state: after })).toMatchObject({ recovery: null });
+    const stale = { ...before, uptime_ms: 0xffffffff, door_closed: true };
+    await expect(calls({ kind: "sync", state: stale })).rejects.toThrow("Forældet");
+    await expect(cabinetControlRequest(app!.db, databaseCabinet, { kind: "sync", state: after },
+      new Date(Date.now() + 13_000))).rejects.toThrow("Forældet");
+    expect((await cabinetReconciliation(app!.db, databaseCabinet.id))?.state).toEqual(after);
+  });
+
   it("autoriserer kun aktive kort og committer hvert udlån og hver aflevering én gang efter billedbekræftelse", async () => {
     expect(await access(draftRequest("AA:BB:CC:DD"))).toMatchObject({ granted: false });
     expect(await access(draftRequest(), fixtureState({ door_closed: false }))).toMatchObject({ granted: false });
@@ -115,7 +130,7 @@ describe.skipIf(!ownerUrl || !appUrl)("skabsstyring på separat PostgreSQL 17", 
       expect(await calls({ kind: "plan", state: captureState })).toMatchObject({ expected: action === "loan" ? "tom" : "usb_stik" });
       expect(await calls({ kind: "capture", state: captureState, result: { capture_id, outcome: "accepted", frame: `${capture_id}.jpg` } }))
         .toMatchObject({ candidate_saved: true });
-      expect(await calls({ kind: "sync", state: { ...captureState, phase: "awaiting_result" } }))
+      expect(await calls({ kind: "sync", state: { ...captureState, phase: "awaiting_result", uptime_ms: uptime++ } }))
         .toMatchObject({ result: { capture_id, outcome: "accepted" } });
       const confirmed = entry("session_confirmed", { ...scope, capture_id, detail: "accepted" });
       for (const result of await Promise.all([journal(confirmed), journal(confirmed)])) {

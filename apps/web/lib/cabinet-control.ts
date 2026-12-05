@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { and, desc, eq, sql } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { cabinet, cabinetAccess, cabinetCapture, cabinetControl, cabinetJournal, equipment, event, loan, rfidTag, user } from "../db/schema.ts";
@@ -24,10 +25,19 @@ async function lockControl(tx: Tx, id: string) {
 }
 
 async function rememberState(tx: Tx, control: Control, state: CabinetWireState, now: Date) {
-  // A repeated HTTP delivery of the same state is no new observation.
-  if (state.boot_id !== control.state?.boot_id || state.uptime_ms !== control.state.uptime_ms) {
-    await tx.update(cabinetControl).set({ state, seenAt: now }).where(eq(cabinetControl.cabinetId, control.cabinetId));
+  const prior = control.state;
+  if (prior?.boot_id === state.boot_id) {
+    // The device uses a 32-bit uptime counter. Accept forward progress across its wrap,
+    // but do not let an older snapshot refresh the state or authorize a command.
+    const delta = (state.uptime_ms - prior.uptime_ms) >>> 0;
+    if (delta === 0) {
+      const age = control.seenAt ? now.getTime() - control.seenAt.getTime() : stateTtlMs;
+      return age >= 0 && age < stateTtlMs && isDeepStrictEqual(state, prior);
+    }
+    if (delta >= 0x80000000) return false;
   }
+  await tx.update(cabinetControl).set({ state, seenAt: now }).where(eq(cabinetControl.cabinetId, control.cabinetId));
+  return true;
 }
 
 function doorSafe(state: CabinetWireState) {
@@ -203,7 +213,7 @@ export async function cabinetControlRequest(db: Database, owner: IngestCabinet, 
     const control = await lockControl(tx, owner.id);
     if (command.kind === "journal") return journal(tx, owner.id, command.event, now);
     const { state } = command;
-    await rememberState(tx, control, state, now);
+    if (!await rememberState(tx, control, state, now)) throw new CabinetConflict("Forældet eller modstridende skabstilstand");
     if (command.kind === "access") return authorize(tx, control, command, now);
     if (command.kind === "sync") {
       const queued = control.recovery;
