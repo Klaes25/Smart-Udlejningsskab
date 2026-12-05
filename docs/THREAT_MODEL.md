@@ -59,3 +59,13 @@ Inden hardware tilsluttes, skal gruppen fastlægge ansvar og test for hver kriti
 | T/E. En tilbagekaldt brik aktiveres eller frigives uden tilladelse. | Testtilstand er slået fra som standard. Serveren kontrollerer origin og administratorsession, og PostgreSQL kontrollerer aktiv administrator, ejer og brikstatus under den fælles lås. Ændringer journalføres sammen med brikken. | En aktiv administrator i et miljø med testtilstand kan bevidst frigive en tilbagekaldt brik til en ny ejer. |
 
 [API-kontrakt og fysisk test](RFID_API.md)
+
+## SmartLocker V3-styring
+
+| Scenarie | Kontrol og grænse |
+| --- | --- |
+| Gammel eller forfalsket adgangsbeslutning | MQTT bruger TLS og separate login. Kun gatewaykontoen har skriveret til beslutninger. ESP32 matcher anmodning, opstart og tidsfrist før fysisk puls. |
+| Samtidige scans, retransmission eller Internetudfald | SQLite bevarer eventet. PostgreSQL serialiserer sessioner og udstyr, og kvitterer et identisk event med det gemte resultat. Begge ender afviser genbrug af ID med ændret indhold. |
+| Uklart billede, åben låge eller defekt sensor | Kamera og ESP32 bruger det aktuelle billed-ID og lågemåling. Central API registrerer først udlånet efter gyldig bekræftelse. Manuelt konstateret fysisk beholdning kan afstemmes af en administrator. |
+| Unødig adgang til bruger eller billeder | Azure gemmer ingen rå UID eller billeder i journalen. Billedfiler bliver på Pi. MQTT/SQLite på enhedsnettet behandler UID og kræver afgrænset lokal adgang. |
+| Fejlbetjening under recovery | Administrator ser live tilstand og journal, attesterer fysisk kontrol, og får en auditeret kommando afgrænset til det aktuelle skab og gendannelsesforsøg. |

@@ -38,7 +38,7 @@ test("dashboardet viser skabets låge og forbindelse fra Pi'ens hændelser", asy
   await send(request, event("arduino/forbindelse", { status: "online" }), event("laage/status", { lukket: true }));
   await expect(part(page, "Låge")).toContainText("Lukket", { timeout: 10_000 });
   await expect(part(page, "ESP32")).toContainText("Online");
-  await expect(part(page, "Lås")).toContainText("Ukendt");
+  await expect(part(page, "Låseposition")).toContainText("Ukendt");
 
   await send(request, event("laage/status", { lukket: false }));
   await expect(part(page, "Låge")).toContainText("Åben", { timeout: 10_000 });
@@ -48,6 +48,10 @@ test("dashboardet viser skabets låge og forbindelse fra Pi'ens hændelser", asy
   await expect(part(page, "ESP32")).toContainText("Offline", { timeout: 10_000 });
   await expect(part(page, "Låge")).toContainText("Ukendt");
   await expect(part(page, "Låge")).toContainText("Sidst målt: Åben");
+  await page.getByRole("link", { name: "Afstem skab" }).click();
+  await expect(page.getByRole("heading", { name: "Afstem skab · E2E-skab" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Fysisk afstemning" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Gem afstemning/ })).toHaveCount(0);
 
   await context.close();
 });

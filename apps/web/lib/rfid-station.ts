@@ -27,7 +27,7 @@ async function activeAdmin(tx: Tx, actor: Actor | null) {
   return admin;
 }
 
-async function verifyUidKey(tx: Tx, key: string, pin = false) {
+export async function verifyUidKey(tx: Tx, key: string, pin = false) {
   const fingerprint = uidKeyFingerprint(key);
   const [row] = await tx.select({ fingerprint: rfidUidConfig.fingerprint }).from(rfidUidConfig);
   if (row && row.fingerprint !== fingerprint) throw new Error("RFID UID-nøglen matcher ikke databasen.");

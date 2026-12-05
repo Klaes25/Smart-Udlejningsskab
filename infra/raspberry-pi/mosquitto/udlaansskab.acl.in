@@ -1,6 +1,5 @@
 # Udlånsskab: topic-rettigheder pr. MQTT-bruger (#22). Installeres af opsaet-mosquitto.sh.
 # Deny-by-default: en bruger har KUN de rettigheder, der står under den.
-# Kun journal-kvittering kan sendes tilbage til ESP32 fra Pi'en.
 
 user pi-local-api
 topic read udlaansskab/@SKAB@/kamera/resultat
@@ -15,8 +14,20 @@ topic read locker/@ESP32_ID@/state
 topic read locker/@ESP32_ID@/climate
 topic read locker/@ESP32_ID@/event
 topic write locker/@ESP32_ID@/event/ack
+topic read locker/@ESP32_ID@/access/request
+topic read locker/@ESP32_ID@/capture/request
+topic write locker/@ESP32_ID@/access/decision
+topic write locker/@ESP32_ID@/capture/done
+topic write locker/@ESP32_ID@/session/result
+topic write locker/@ESP32_ID@/recovery/resolve
+topic write udlaansskab/@SKAB@/kamera/skab/anmodning
+topic read udlaansskab/@SKAB@/kamera/skab/klar
+topic read udlaansskab/@SKAB@/kamera/skab/resultat
 
 user pi-kamera
+topic read udlaansskab/@SKAB@/kamera/skab/anmodning
+topic write udlaansskab/@SKAB@/kamera/skab/klar
+topic write udlaansskab/@SKAB@/kamera/skab/resultat
 topic read udlaansskab/@SKAB@/laage/status
 topic read udlaansskab/@SKAB@/kamera/anmodning
 topic read locker/@ESP32_ID@/status
@@ -35,6 +46,8 @@ topic write locker/@ESP32_ID@/state
 # Kun skabets ESP32 må publicere DHT22-målinger.
 topic write locker/@ESP32_ID@/climate
 topic write locker/@ESP32_ID@/event
+topic write locker/@ESP32_ID@/access/request
+topic write locker/@ESP32_ID@/capture/request
 topic read locker/@ESP32_ID@/event/ack
 topic read locker/@ESP32_ID@/access/decision
 topic read locker/@ESP32_ID@/capture/done

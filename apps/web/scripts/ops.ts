@@ -5,10 +5,10 @@ import { readMigrationFiles } from "drizzle-orm/migrator";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import { hashPassword } from "better-auth/crypto";
 import { connectDatabase, type Database } from "../db/client.ts";
-import { account, cabinet, event, rfidJob, rfidStation, user } from "../db/schema.ts";
+import { account, cabinet, cabinetControl, equipment, event, rfidJob, rfidStation, user } from "../db/schema.ts";
 import { pruneMonitoring } from "../lib/cabinet-monitoring.ts";
 import { hashToken } from "../lib/pi-ingest.ts";
-import { stationIdInput, stationTokenHash } from "../lib/rfid-protocol.ts";
+import { stationIdInput, stationTokenHash, storedJobIdInput } from "../lib/rfid-protocol.ts";
 import { lockRfidAccounts } from "../lib/rfid-station.ts";
 import { cabinetTokenInput, newAdminInput } from "../lib/validation.ts";
 
@@ -112,6 +112,26 @@ async function operate() {
       } else {
         console.log("Migrationshistorikken matcher.");
       }
+    } else if (process.argv[2] === "cabinet-assignment") {
+      const [, , , rawSlug, rawEquipment, cameraLabel] = process.argv;
+      const { slug } = cabinetTokenInput.pick({ slug: true }).parse({ slug: rawSlug });
+      const equipmentId = storedJobIdInput.parse(rawEquipment);
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(cameraLabel ?? "") || cameraLabel === "tom") {
+        throw new Error("Ugyldig kameraklasse");
+      }
+      await db.transaction(async (tx) => {
+        const [target] = await tx.select({ id: cabinet.id }).from(cabinet).where(eq(cabinet.slug, slug));
+        const [item] = await tx.select({ id: equipment.id }).from(equipment).where(eq(equipment.id, equipmentId));
+        if (!target || !item) throw new Error("Skab eller udstyr findes ikke");
+        await tx.insert(cabinetControl).values({ cabinetId: target.id }).onConflictDoNothing();
+        const [current] = await tx.select().from(cabinetControl).where(eq(cabinetControl.cabinetId, target.id)).for("update");
+        if (current.equipmentId === equipmentId && current.cameraLabel === cameraLabel) return;
+        if (current.equipmentId) throw new Error("Skabet har allerede en udstyrstilknytning");
+        await tx.update(cabinetControl).set({ equipmentId, cameraLabel }).where(eq(cabinetControl.cabinetId, target.id));
+        await tx.insert(event).values({ type: "cabinet_access", objectId: target.id,
+          description: `Udstyr knyttet til skab (${equipmentId})` });
+      });
+      console.log("Skabets udstyrstilknytning er gemt.");
     } else if (process.argv[2] === "prune-monitoring") {
       let total = 0;
       let removed: number;

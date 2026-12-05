@@ -78,3 +78,21 @@ administrationshandlinger. PostgreSQL bekræfter rolle, brikstatus og ejer og
 journalfører ændringen atomisk. Transaktionslås, begrænsede grants og constraints beskytter status,
 idempotens og audit. En UID kan kopieres og giver ingen adgang til låsen.
 [RFID-kontrakt og drift](RFID_API.md)
+
+## Skabsadgang og gendannelse
+
+Pi's skabstoken afgrænser styringsruten til installation og firmware-ID.
+Adgang kræver verificeret, aktiv RFID-tilknytning til en aktiv låner,
+frisk kabinet- og kameratilstand og en holdbar databasesession. ESP32
+kontrollerer selv aktuel opstart, anmodning, låge og lokal tidsfrist før
+relæpuls. Gatewayen gemmer en entydig MQTT-hændelse i SQLite og kvitterer i
+styringstilstand efter cloudjournalføring. Kameraets kandidat kan kun
+afslutte udlånet efter den matchende holdbare ESP32-bekræftelse. Net- og
+kamerafejl giver ingen offlineadgang. Ægte låseposition kræver en separat
+fysisk måling.
+
+Afstemning kræver en aktiv administrator, korrekt origin, frisk skabstilstand
+og en eksplicit fysisk vurdering. Administratorens handling auditeres,
+inklusive journalposter afstemt manuelt. Den tidsbegrænsede
+gendannelseskommando bruger samme boot-, sessions- og gendannelses-ID og
+udløser ingen oplåsning. [Driftsvejledning](CABINET_INTEGRATION.md)

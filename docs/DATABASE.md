@@ -106,3 +106,14 @@ en brik.
 Den eksisterende `0004_esp32_observations` ligger før `0005_cabinet_monitoring`. RFID-bidraget fra `6a4fd1b` følger som `0006_rfid_station` med uændret SQL fra bidraget og et nyt snapshot. Den fremskrevne linje bevarer SQL, snapshots og journalposter gennem 0005. Et read-only opslag bekræftede 0004_esp32 på den eksisterende Azure-staging.
 
 `ops verify-migrations` sammenholder tidsstempler og SHA-256-hashes med den versionsstyrede migrationshistorik. `ops migrate` foretager samme kontrol før første migrationsskrivning. Den afviser databaser, som allerede har anvendt en alternativ RFID-0004. Reconciliér en sådan installation fremadrettet på en gendannet kopi, før den indgår i en udrulning. [Azure-staging](AZURE_STAGED_ROLLOUT.md)
+
+## Skabsstyring
+
+Migration `0008_cabinet_control` tilføjer konfiguration og frisk tilstand,
+adgangssessioner, MQTT-journal og holdbare billedkandidater. Et skab har
+højst én uafklaret Azure-session og ét tilknyttet stykke udstyr.
+Firmware-ID og skabets autentificerede token kontrolleres før behandling.
+Udlejning og aflevering låser udstyrsrækken og bruger den eksisterende
+unikhed af aktive lån. Commit, journal og audit gemmes samlet.
+Kommunikationsjournalen gemmer en fingeraftrykssammenligning og protokolfelter
+uden rå RFID-UID. [Afstemning og udrulning](CABINET_INTEGRATION.md)

@@ -182,6 +182,23 @@ login og adgangsbeskyttelse for briksiden samt RFID-, Pi- og admin-API.
 Browserhandlingerne blev prøvet med isolerede testdata og en simuleret
 station. Udrulningskontrollen omfattede ingen fysisk RFID-registrering.
 
+## SmartLocker V3 adgang og gendannelse
+
+Styringsforløbet bruger Azure til RFID-autorisation og holdbare udlån, Pi
+til lokal journal og kamera og ESP32 til fysisk låge, relæ og
+lokal gendannelsestilstand. En administrator kan afstemme journal og
+beholdning i dashboardet. Den eksisterende klima- og kontaktintegration
+bevares. [Udrulning efter review](CABINET_INTEGRATION.md)
+
+Kontroller bestod med 92 Vitest-tests på isolerede PostgreSQL 17-databaser,
+10 Chromium-prøver, 88 Pi-tests, 39 kameratests og 17 simulatortests.
+Produktionsbuild, typecheck, lint, Drizzle, Compose og sikkerhedsscriptet
+bestod. En isoleret ende-til-ende-prøve brugte autentificeret TLS-Mosquitto,
+Pi-gateway, web-API over loopback og PostgreSQL. Den simulerede ESP32 og
+kameraet. Prøven gennemførte journalsynkronisering af 11 poster, manuel
+afstemning, et udlån, en aflevering, dubletter og broker-/internetudfald.
+Den fysiske ESP32, Pi-kameraet og låsen afventer acceptprøven efter review.
+
 ## Åbne beslutninger og næste milepæle
 
 - Aftal kontogendannelse, administrator-MFA, datalagring og godkendt backup-/restore-proces, før persondata lægges ind i et delt miljø.

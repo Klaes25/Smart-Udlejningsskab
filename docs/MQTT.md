@@ -10,9 +10,9 @@ SmartLocker V3 bruger `locker/<locker_id>/…`. Eksemplerne bruger firmwarens st
 | `event` | ESP32 → Pi | Nej | Journalhændelse med `event_id`, `sequence` og `type`. |
 | `event/ack` | Pi → ESP32 | Nej | Gentager hændelsens ID efter lokal journalføring. `stored: true`, `committed: false` og `cloud_synced: false` er en lokal kvittering. |
 
-Firmware sender normalt med QoS 0. Last Will og Pi'ens journal-kvittering bruger QoS 1. Pi'en kvitterer igen for en identisk genudsendelse og afviser samme ID med ændrede data. En `session_confirmed` kræver et holdbart udlåns- eller afleveringscommit før kvittering og forbliver derfor i ESP32-journalen, indtil det forløb er implementeret.
+Firmware sender normalt med QoS 0. Last Will og Pi'ens journal-kvittering bruger QoS 1. Pi'en kvitterer igen for en identisk genudsendelse og afviser samme ID med ændrede data. En `session_confirmed` kræver et holdbart commit eller en eksplicit manuel afstemning. I styringstilstand fremgår cloud-commit af kvitteringen.
 
-Firmwaren har også `access/request`, `access/decision`, `capture/request`, `capture/done`, `session/result` og `recovery/resolve`. Disse forløb afventer en gateway med autorisation og kan ikke aktiveres via Pi'ens nuværende MQTT-rettigheder. Eksempelvis kan ingen konto skrive `locker/01/access/decision`.
+Skabsstyringens øvrige V3-topics er beskrevet nedenfor.
 
 ## Beskeder
 
@@ -51,8 +51,63 @@ Heartbeatet har samme skabstoken og kvitteringsformat som observationerne. Det s
 
 ## Lokale tjenester og historiske observationer
 
-Kameratjenestens eksisterende `kamera/anmodning`, `kamera/resultat`, `pi/forbindelse` og backends `backend/forbindelse` bruger fortsat `udlaansskab/<skab>/…`. Kameraet læser lågen direkte fra SmartLocker V3 og behandler en manglende eller forældet måling som ukendt. Brokerens installations-ACL giver endnu ingen konto lov til at publicere `kamera/anmodning`.
+Kameratjenestens eksisterende `kamera/anmodning`, `kamera/resultat`, `pi/forbindelse` og backends `backend/forbindelse` bruger fortsat `udlaansskab/<skab>/…`. Kameraet læser lågen direkte fra SmartLocker V3 og behandler en manglende eller forældet måling som ukendt. Legacy-emnet `kamera/anmodning` bevarer sine særskilte adgangsregler.
 
 Eksisterende `laage/status`, `laas/status` og `arduino/forbindelse` bevares i historikken og modtages som live-meldinger fra det aftalte skab. Kameraet kan bruge en frisk live-lågemåling fra den ældre aftale, indtil det har konstateret en schema 3-status. Den ældre aftale angiver intet klimatopic. Låsestatus kræver en separat, frisk måling på `laas/status` fra installationens faktiske låsepositionssensor. Feltet `lock_ready` beskriver alene styringens parathed. Pi ignorerer genafspillede retained låsemålinger. Hvis sensoren gentager samme position, videresender Pi en opdatering højst én gang pr. minut. Den aktuelle låsemåling har en frist på 120 sekunder.
 
 [Pi-tjeneste](../services/local-api/README.md) · [Simulator](../services/arduino-sim/README.md)
+
+## Adgang, kamera og afstemning
+
+Skabsstyring aktiveres på Pi med `CABINET_CONTROL=1`, når Azure har migration
+0008, token og en udstyrstilknytning. Alene `pi-local-api` må publicere
+beslutninger, kameraresultater til ESP32, commit-kvitteringer og gendannelse.
+Alle nedenstående beskeder sendes uden retain. Brug den eksisterende
+brokerlogin og den verificerede TLS-forbindelse til ESP32.
+
+| Suffiks under `locker/01/` | Retning | Felter ud over `schema:3`, `locker_id`, `boot_id` |
+| --- | --- | --- |
+| `access/request` | ESP32 → Pi | `request_id`, kanonisk `uid`, `simulated:false`, `timeout_ms:10000` |
+| `access/decision` | Pi → ESP32 | `request_id`, `granted`. Et ja har også `session_id`, `action:"loan"`/`"return"`, `gateway_ready:true`, `camera_ready:true`, `session_saved:true`, `simulated:false`. |
+| `capture/request` | ESP32 → Pi | `session_id`, `capture_id`, `simulated:false`, `light_on:true`, `door_closed:true` |
+| `capture/done` | Pi → ESP32 | `session_id`, `capture_id`, `ok`. Ved succes kræves `frame_saved:true`. |
+| `session/result` | Pi → ESP32 | `session_id`, `capture_id`, `outcome` og `candidate_saved:true` |
+| `event/ack` | Pi → ESP32 | `event_id`, `stored`, `committed`, `cloud_synced`. Bevar eventets oprindelige boot-ID. |
+| `recovery/resolve` | Pi → ESP32 | `session_id` (må være tom), aktuelt `recovery_id`, `confirmed:true` |
+
+Eksempel på en skanning med en syntetisk test-UID og et svar for samme anmodning.
+
+```text
+locker/01/access/request  {"schema":3,"locker_id":"01","boot_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","request_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","uid":"11:22:33:44","simulated":false,"timeout_ms":10000}
+locker/01/access/decision {"schema":3,"locker_id":"01","boot_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","request_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","granted":false}
+locker/01/event/ack {"schema":3,"locker_id":"01","boot_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","event_id":"cccccccccccccccccccccccccccccccc","stored":true,"committed":true,"cloud_synced":true}
+```
+
+Pi gemmer hændelsen i SQLite før kørsel mod Azure. I skabsstyringstilstand
+kvitterer Pi efter en bekræftet Azure-journaltransaktion. En
+`session_confirmed` kræver `committed:true` for at frigive ESP32's køhoved.
+En uafklaret historisk bekræftelse vises til manuel afstemning og får først
+commit-kvittering efter en auditeret beholdningsafstemning. Ved tabt net
+genudsender ESP32 køhovedet. Ændret indhold for samme event-ID afvises.
+Et fundet accept-resultat fra kameraet alene afslutter aldrig et udlån.
+
+På Pi-brokeren bruger kamerabroen `udlaansskab/<skab>/kamera/skab/klar`,
+`/anmodning` og `/resultat`. Klar-signalet er et frisk heartbeat fra en
+initialiseret kameratjeneste med dens faktiske modelklasser. Anmodningen
+indeholder de samme skab-, boot-, sessions- og billed-ID'er samt `expected`.
+Ved udlån forventes klassen `tom`. Ved aflevering forventes den konfigurerede
+udstyrsklasse. Kameraet skriver billede og resultat holdbart før det sender
+`ok:true`. En fysisk, frisk lukket låge kontrolleres før og efter billedet.
+Ved timeout, kamerafejl eller manglende Azure-forbindelse får ESP32 højst en
+afvisning eller går til gendannelse via sine egne tidsgrænser. Ved svag
+klassifikation forbliver beholdningen uafklaret indtil manuel kontrol.
+
+Pi bruger `POST /api/pi/skabsstyring` med sit eksisterende skabstoken.
+Azure binder alle beskeder til installation og firmware-ID, kontrollerer
+den aktive RFID-brik og låner, og bevarer beslutning og kvittering ved
+genforsøg. Pi udelader en beslutning, hvis forbindelsesgeneration,
+boot-ID, anmodning eller relevant fysisk tilstand har ændret sig.
+`lock_ready` er låsestyringens parathed. En separat måling kræves for at
+vise den aktuelle låseposition.
+
+[Pi-opdatering og Azure-forberedelse](CABINET_INTEGRATION.md)

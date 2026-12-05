@@ -169,3 +169,9 @@ Tokenet optrådte ikke i nogen log. Testen blev kørt to gange med samme resulta
 Første leverance kan afprøves med en syntetisk observation på et isoleret testnet. Følg samme hændelses-ID ved modtagelse og videresendelse. Afbryd forbindelsen til central API og kontrollér, at en observation, der gensendes efter genforbindelse, beholder ID og måletid. Gentag derefter med ESP32 og den valgte sensor. [Fælles prøve](../../docs/PROJECT_CONTEXT.md#første-fælles-prøve)
 
 En senere kommandovej til låsen kræver en autoriseret anmodning fra central API. Kø og gensendelse af telemetri må aldrig genafspille en oplåsningskommando. [Sikkerhedsgrundlag](../../docs/SECURITY.md) · [Trusselsmodel](../../docs/THREAT_MODEL.md)
+
+## V3-skabsstyring
+
+Slå først `CABINET_CONTROL=1` til efter en godkendt Azure-opdatering.
+Pi bruger samme HTTPS-token og den eksisterende SQLite-journal.
+[Beskeder, backup og opdatering til Rinus](../../docs/CABINET_INTEGRATION.md)

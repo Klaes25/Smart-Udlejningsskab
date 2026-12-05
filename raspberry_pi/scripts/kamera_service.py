@@ -28,6 +28,7 @@ import time
 from udlaan_ml.anmodning import (
     UgyldigAnmodning, fejlsvar, fortolk_anmodning, fortolk_esp32, fortolk_laage_status,
 )
+from udlaan_ml.cabinet_capture import SCOPE, capture, capture_request
 from udlaan_ml.classifier import BilledKlassifikator
 from udlaan_ml.workflow import registrer_aflevering
 
@@ -42,6 +43,9 @@ class KameraTjeneste:
         self.topic_legacy_laage = f"{base}/laage/status"
         self.topic_anmodning = f"{base}/kamera/anmodning"
         self.topic_resultat = f"{base}/kamera/resultat"
+        self.topic_skabsanmodning = f"{base}/kamera/skab/anmodning"
+        self.topic_skabsresultat = f"{base}/kamera/skab/resultat"
+        self.topic_skabsklar = f"{base}/kamera/skab/klar"
         self.esp32_id = os.getenv("ESP32_LOCKER_ID", "01")
         if not re.fullmatch(r"[a-z0-9_]{1,32}", self.esp32_id):
             raise ValueError("Ugyldigt ESP32_LOCKER_ID")
@@ -65,7 +69,8 @@ class KameraTjeneste:
         self._online_boot: str | None = None
         self._laage: tuple[bool, float] | None = None
         # Anmodninger fra MQTT-tråden behandles i hovedtråden (kamera og model er langsomme).
-        self.koe: queue.Queue = queue.Queue()
+        self.koe: queue.Queue = queue.Queue(maxsize=32)
+        self._skabstilstand = None
         # QoS 1 kan levere samme besked to gange. Gentagne id'er får det gemte svar igen,
         # så samme aflevering ikke registreres to gange i databasen.
         self.tidligere_svar: OrderedDict[str, dict] = OrderedDict()
@@ -92,6 +97,7 @@ class KameraTjeneste:
 
     def _paa_afbrydelse(self, client, userdata, flags, reason_code, properties):
         self._laage = self._online_boot = None
+        self._skabstilstand = None
         if not self.stopper:  # ved pæn nedlukning er afbrydelsen forventet
             log.warning("Mistede forbindelse (%s) – prøver igen", reason_code)
 
@@ -102,13 +108,17 @@ class KameraTjeneste:
         log.info("Forbundet til broker %s:%s", self.args.host, self.args.port)
         # Abonnér her (ikke kun ved start), så det også sker efter en genforbindelse.
         client.subscribe([(self.topic_anmodning, 1), (self.topic_esp32_status, 1),
-                          (self.topic_esp32_state, 1), (self.topic_legacy_laage, 1)])
+                          (self.topic_esp32_state, 1), (self.topic_legacy_laage, 1), (self.topic_skabsanmodning, 1)])
         client.publish(self.topic_forbindelse, "online", qos=1, retain=True)
 
     def _paa_besked(self, client, userdata, msg):
         # Kører i MQTT-tråden: kun hurtigt arbejde her.
-        if msg.topic == self.topic_anmodning:
-            self.koe.put(msg.payload)
+        if msg.topic in (self.topic_anmodning, getattr(self, "topic_skabsanmodning", None)):
+            if not msg.retain:
+                try:
+                    self.koe.put_nowait((msg.topic, msg.payload))
+                except queue.Full:
+                    log.warning("Kamerakø fuld")
         elif msg.topic == self.topic_esp32_status:
             data = fortolk_esp32(msg.payload, self.esp32_id)
             if data and type(data.get("online")) is bool:
@@ -118,14 +128,17 @@ class KameraTjeneste:
             boot = data["boot_id"] if data and data.get("online") is True else None
             if boot != self._online_boot or boot is None:
                 self._laage = None
+                self._skabstilstand = None
             self._online_boot = boot
         elif msg.topic == self.topic_esp32_state and not msg.retain:
             data = fortolk_esp32(msg.payload, self.esp32_id)
             if (data and data["boot_id"] == self._online_boot and data.get("door_known") is True
                     and type(data.get("door_closed")) is bool):
                 self._laage = (data["door_closed"], time.monotonic())
+                self._skabstilstand = (data, time.monotonic())
             else:
                 self._laage = None
+                self._skabstilstand = None
         elif msg.topic == self.topic_legacy_laage and not self._har_schema3 and not msg.retain:
             lukket = fortolk_laage_status(msg.payload)
             self._laage = (lukket, time.monotonic()) if lukket is not None else None
@@ -198,6 +211,31 @@ class KameraTjeneste:
         })
         return svar
 
+    def _behandl_skab(self, payload):
+        data = capture_request(payload, self.esp32_id, self.model.labels)
+        if not data:
+            return
+
+        def still_current():
+            latest = self._skabstilstand
+            if not latest or time.monotonic() - latest[1] > 8:
+                return False
+            state = latest[0]
+            return (state.get("phase") == "awaiting_capture" and state.get("door_closed") is True
+                    and state.get("light_on") is True and all(state.get(key) == data[key] for key in SCOPE))
+
+        # State and request are different MQTT packets. Wait for the ESP32's next
+        # retry if its state has not reached this subscriber yet.
+        if not still_current():
+            return
+        try:
+            result = capture(self.args.billede_mappe / "skab-v3", self.kamera, self.model, data,
+                             still_current, self.args.threshold)
+        except Exception:
+            log.exception("Skabsbillede kunne ikke gemmes eller klassificeres")
+            result = {**{key: data[key] for key in SCOPE}, "ok": False}
+        self.client.publish(self.topic_skabsresultat, json.dumps(result), qos=0, retain=False)
+
     # ---------- Hovedløkke ----------
     def koer(self):
         stop = False
@@ -212,12 +250,20 @@ class KameraTjeneste:
         self.client.loop_start()  # MQTT kører i baggrundstråd og genforbinder selv
         log.info("Lytter på %s (stop med Ctrl+C)", self.topic_anmodning)
         try:
+            last_ready = 0.0
             while not stop:
+                if self.kamera and time.monotonic() - last_ready >= 2:
+                    self.client.publish(self.topic_skabsklar, json.dumps({"ready": True, "labels": self.model.labels}),
+                                        qos=0, retain=False)
+                    last_ready = time.monotonic()
                 try:
-                    payload = self.koe.get(timeout=0.5)
+                    topic, payload = self.koe.get(timeout=0.5)
                 except queue.Empty:
                     continue
-                self.behandl(payload)
+                if topic == self.topic_skabsanmodning:
+                    self._behandl_skab(payload)
+                else:
+                    self.behandl(payload)
         finally:
             log.info("Stopper …")
             self.stopper = True

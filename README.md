@@ -74,6 +74,8 @@ npx playwright show-report                     # rapport ved fejl
 
 Kræver Docker og imaget `postgres:17-bookworm`. Testene kan ikke køres mod en database med driftsdata: konfigurationen afviser at starte uden scriptet.
 
+Se [Komplet SmartLocker V3-integration og opdatering til Rinus](docs/CABINET_INTEGRATION.md) for adgang, MQTT, kamera og afstemning.
+
 ## RFID-registreringsstation
 
 I prototypemiljøet giver `RFID_TEST_MODE=true` administratorer adgang til

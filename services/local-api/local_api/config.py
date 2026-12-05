@@ -26,6 +26,7 @@ class Indstillinger:
     central_api_schema3: bool = True
     videresend_interval: float = 5.0
     esp32_locker_id: str = "01"
+    cabinet_control: bool = False
 
     def __post_init__(self):
         if not _GYLDIGT_SKAB.fullmatch(self.skab):
@@ -38,6 +39,8 @@ class Indstillinger:
             _tjek_central_url(self.central_api_url)
             if not self.central_api_token:
                 raise ValueError("CENTRAL_API_URL kræver CENTRAL_API_TOKEN")
+        if self.cabinet_control and (not self.central_api_url or not self.mqtt_brugernavn or not self.mqtt_adgangskode):
+            raise ValueError("Skabsstyring kræver central API og MQTT-login")
         if self.videresend_interval <= 0:
             raise ValueError("VIDERESEND_INTERVAL skal være større end 0")
 
@@ -67,6 +70,7 @@ class Indstillinger:
             central_api_schema3=os.getenv("CENTRAL_API_SCHEMA3", "1") != "0",
             videresend_interval=float(os.getenv("VIDERESEND_INTERVAL", "5")),
             esp32_locker_id=os.getenv("ESP32_LOCKER_ID", "01"),
+            cabinet_control=os.getenv("CABINET_CONTROL") == "1",
         )
 
 
