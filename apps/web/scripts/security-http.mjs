@@ -70,3 +70,54 @@ assert.equal(incorrect.status, 401);
 assert.equal(unknown.status, incorrect.status);
 assert.ok(await incorrect.text() === "" && await unknown.text() === "");
 console.log("HTTP OK: admin redirects, nonce, private responses, escaped profile, login, logout and session revocation");
+
+const rfidPage = "/admin/brugere/00000000-0000-4000-8000-000000000002/brik";
+await expectRedirect(await request(rfidPage), "/login");
+await expectRedirect(await request(rfidPage, { headers: { cookie: readerCookie.split(";")[0] } }), "/bruger");
+
+const station = "enroller-01";
+const sessionId = process.env.TEST_RFID_SESSION;
+const stationHeaders = { Authorization: `Bearer ${process.env.TEST_RFID_TOKEN}` };
+const pendingPath = `/api/rfid/stations/${station}/pending`;
+assert.equal((await request(pendingPath)).status, 401);
+assert.equal((await request(pendingPath, { headers: { Authorization: `Bearer ${"0".repeat(43)}` } })).status, 401);
+assert.equal((await request("/api/rfid/stations/enroller-02/pending", { headers: stationHeaders })).status, 403);
+const pending = await request(pendingPath, { headers: stationHeaders });
+assert.equal(pending.status, 200);
+assert.match(pending.headers.get("cache-control") ?? "", /private, no-store/);
+const job = await pending.json();
+const now = Math.floor(Date.now() / 1000);
+assert.ok(Number.isInteger(job.expires_at) && job.expires_at > now && job.expires_at <= now + 60);
+assert.deepEqual(job, {
+  status: "pending", station_id: station, session_id: sessionId,
+  user_label: "Valgt bruger", expires_at: job.expires_at,
+});
+
+const scan = { station_id: station, session_id: sessionId, scan_id: "a".repeat(32), uid: "04:00:AB:CD" };
+const submit = (body, idempotencyKey = body.scan_id) =>
+  request(`/api/rfid/enrollment-sessions/${body.session_id}/scan`, {
+    method: "POST",
+    headers: { ...stationHeaders, "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
+    body: JSON.stringify(body),
+  });
+assert.equal((await submit(scan, "wrong")).status, 400);
+const linked = await submit(scan);
+assert.equal(linked.status, 200);
+assert.match(linked.headers.get("cache-control") ?? "", /private, no-store/);
+assert.deepEqual(await linked.json(), { ...scan, status: "linked" });
+assert.deepEqual(await (await submit(scan)).json(), { ...scan, status: "linked" });
+const conflict = await submit({ ...scan, uid: "10:20:30:40" });
+assert.equal(conflict.status, 409);
+assert.equal(await conflict.text(), "");
+const finished = { ...scan, scan_id: "b".repeat(32) };
+const completed = await submit(finished);
+assert.equal(completed.status, 409);
+assert.deepEqual(await completed.json(), { ...finished, status: "rejected", final: true, reason: "session_completed" });
+const expiredScan = { ...scan, session_id: process.env.TEST_RFID_EXPIRED, scan_id: "c".repeat(32) };
+const expired = await submit(expiredScan);
+assert.equal(expired.status, 410);
+assert.deepEqual(await expired.json(), { ...expiredScan, status: "rejected", final: true, reason: "session_expired" });
+const idle = await request(pendingPath, { headers: stationHeaders });
+assert.equal(idle.status, 204);
+assert.equal(await idle.text(), "");
+console.log("RFID HTTP OK: administrator page, station isolation, job, linked replay and final rejections");

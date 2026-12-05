@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Usage from apps/web: bash scripts/security-check.sh /path/to/isolated-production-build
 set -euo pipefail
+umask 077
 web=$(pwd -P)
 build=$(realpath "${1:?Supply the isolated Next.js build directory}")
 test -z "${DOCKER_HOST:-}"
@@ -38,6 +39,18 @@ runner=(docker run --rm --pull=never --network "container:$pg" --cap-drop ALL --
 "${runner[@]}" "$node_image" node node_modules/vitest/vitest.mjs run
 "${runner[@]}" -e TEST_OWNER_URL -e TEST_APP_URL -e TEST_ADMIN_PASSWORD "$node_image" node node_modules/vitest/vitest.mjs run
 
+# Exercise the same custom-format backup and side-database restore used in staging.
+docker exec "$pg" pg_dump -U skab_owner -d skab -Fc > "$sandbox/skab.dump"
+docker exec -i "$pg" pg_restore -l < "$sandbox/skab.dump" > "$sandbox/skab.toc"
+grep -q '__drizzle_migrations' "$sandbox/skab.toc"
+docker exec "$pg" createdb -U skab_owner -O skab_owner skab_restore
+docker exec -i "$pg" pg_restore --exit-on-error --single-transaction -U skab_owner -d skab_restore < "$sandbox/skab.dump"
+snapshots='select (select count(*) from drizzle.__drizzle_migrations), (select count(*) from cabinet_observations), (select count(*) from rfid_receipts)'
+before=$(docker exec "$pg" psql -XAtq -U skab_owner -d skab -c "$snapshots")
+after=$(docker exec "$pg" psql -XAtq -U skab_owner -d skab_restore -c "$snapshots")
+test "$before" = "$after"
+echo "Restore OK: migration ledger, cabinet observations and RFID receipts preserved."
+
 # An independent legacy schema with a real test credential and loan.
 docker exec "$pg" createdb -U skab_owner skab_upgrade
 psql_test skab_upgrade < drizzle/0000_initial.sql
@@ -63,8 +76,44 @@ try {
 JS
 psql_test skab_upgrade < drizzle/0002_user_administration.sql
 psql_test skab_upgrade < drizzle/0003_pi_observations.sql
+psql_test skab_upgrade < drizzle/0004_esp32_observations.sql
+psql_test skab_upgrade < drizzle/0005_cabinet_monitoring.sql
+psql_test skab_upgrade < drizzle/0006_rfid_station.sql
 test "$(docker exec "$pg" psql -XAtq -U skab_owner -d skab_upgrade -c 'select count(*) from loans join users on users.id=loans.user_id where users.active')" = 1
+export RFID_UID_SECRET=$(openssl rand -hex 32)
+export TEST_RFID_SESSION=00000000-0000-4000-8000-000000000003
+export TEST_RFID_EXPIRED=00000000-0000-4000-8000-000000000004
+TEST_RFID_TOKEN=$("${runner[@]}" --log-driver none -e DATABASE_URL="${TEST_OWNER_URL%/*}/skab_upgrade" \
+  "$node_image" node scripts/ops.ts rfid-station-token enroller-01)
+export TEST_RFID_TOKEN
+psql_test skab_upgrade <<SQL
+insert into rfid_jobs (id, station_id, user_id, admin_id, created_at, expires_at, state) values
+  ('$TEST_RFID_SESSION', 'enroller-01', '00000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000001',
+   now(), date_trunc('second', now()) + interval '60 seconds', 'pending'),
+  ('$TEST_RFID_EXPIRED', 'enroller-01', '00000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000001',
+   now() - interval '2 minutes', now() - interval '1 minute', 'expired');
+SQL
 test -f "$build/.next/BUILD_ID"
 "${runner[@]}" -v "$build/.next:/work/.next:ro" -e DATABASE_URL="${TEST_APP_URL%/*}/skab_upgrade" \
+  -e TEST_RFID_TOKEN -e TEST_RFID_SESSION -e TEST_RFID_EXPIRED -e RFID_UID_SECRET \
   -e BETTER_AUTH_URL=http://127.0.0.1:3000 -e TEST_ADMIN_PASSWORD -e TEST_BORROWER_PASSWORD -e BETTER_AUTH_SECRET -e NEXT_TELEMETRY_DISABLED=1 \
   "$node_image" sh -ec 'node node_modules/next/dist/bin/next start -H 127.0.0.1 >/dev/null 2>&1 & server=$!; trap "kill $server" EXIT; node scripts/security-http.mjs'
+
+
+# A separately applied historical RFID-first 0004 must stop before any DDL.
+docker exec "$pg" createdb -U skab_owner skab_rfid_first
+mkdir -p "$sandbox/rfid-first/meta"
+cp drizzle/000[0-3]*.sql "$sandbox/rfid-first/"
+cp drizzle/0006_rfid_station.sql "$sandbox/rfid-first/0004_rfid_station.sql"
+node --input-type=module - "$sandbox" <<'JS'
+import { readFileSync, writeFileSync } from "node:fs";
+const journal = JSON.parse(readFileSync("drizzle/meta/_journal.json"));
+journal.entries.splice(4, Infinity, { idx: 4, version: "7", when: 1796217718435, tag: "0004_rfid_station", breakpoints: true });
+writeFileSync(process.argv[2] + "/rfid-first/meta/_journal.json", JSON.stringify(journal));
+JS
+old_rfid_url="${TEST_OWNER_URL%/*}/skab_rfid_first"
+"${runner[@]}" -e DATABASE_URL="$old_rfid_url" -e MIGRATIONS_FOLDER=/work/rfid-first "$node_image" node scripts/ops.ts migrate
+failure=$( "${runner[@]}" -e DATABASE_URL="$old_rfid_url" "$node_image" node scripts/ops.ts migrate 2>&1 ) && exit 1
+[[ "$failure" == *"migrationshistorik afviger"* ]]
+test "$(docker exec "$pg" psql -XAtq -U skab_owner -d skab_rfid_first -c 'select count(*) from drizzle.__drizzle_migrations')" = 5
+echo "Migration guard OK: historical RFID-first branch rejected without DDL."

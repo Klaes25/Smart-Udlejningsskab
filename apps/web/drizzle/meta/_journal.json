@@ -43,6 +43,13 @@
       "when": 1796489413454,
       "tag": "0005_cabinet_monitoring",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796492139667,
+      "tag": "0006_rfid_station",
+      "breakpoints": true
     }
   ]
 }

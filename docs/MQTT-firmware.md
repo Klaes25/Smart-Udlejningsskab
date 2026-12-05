@@ -6,7 +6,7 @@ Den ældre aftale under `udlaansskab/<skab>/…` definerer låge, særskilt lås
 
 ## Azure udrulles selvstændigt
 
-1. Tag databasebackup. Kør migrationerne til og med `0005_cabinet_monitoring` som databaseejer og udrul API og dashboard sammen i det godkendte testmiljø. Brug samme runtime-rolle og HTTPS-konfiguration. Bevar skabstokens.
+1. Tag databasebackup. Kør migrationerne til og med `0006_rfid_station` som databaseejer og udrul API og dashboard sammen i det godkendte testmiljø. Brug samme runtime-rolle og HTTPS-konfiguration. Bevar skabstokens.
 2. Sæt `cabinets.esp32_locker_id` med ejerrollen for et skab, der bruger et andet firmware-ID end `01`. Det skal matche det registrerede `ESP32_LOCKER_ID` på Pi. Pi'ens skabsslug og firmware-ID er særskilte identiteter.
 3. Verificér administratoradgang, ændring af klimagrænser og auditlog med ESP32 frakoblet eller endnu uden nye observationer. Skabe uden observationer viser ukendt status og tom historik. Eksisterende validerede observationer er tilgængelige efter migrationen.
 4. Planlæg ejerskriptet `prune-monitoring` ifølge databasevejledningen. Ved rollback kan den gamle webversion køre med den additive migration på plads. [Database og retention](DATABASE.md)
@@ -17,6 +17,8 @@ Den ældre aftale under `udlaansskab/<skab>/…` definerer låge, særskilt lås
 2. Opdatér Pi-koden og brokerens ACL med `infra/raspberry-pi/opsaet-mosquitto.sh` og installationens eksisterende parametre. Brug `--esp32-id` for afvigende firmware-ID. Hvis enheden bruger den eksisterende konto `locker-<id>` fra firmwareprofilen, angives `--behold-locker-login`. Scriptet kræver, at kontoen allerede findes og bevarer dens password. Standardkontoen `esp32-<skab>` genbruges også, hvis den findes. Behold eksisterende CA og servercertifikat under udrulningen.
 3. Inden Pi startes mod en central API uden migrationerne 0004/0005, sæt `CENTRAL_API_SCHEMA3=0` i den beskyttede `central-api.env`. Kameraresultater og tidligere aftalte observationer sendes videre. Schema 3-observationer venter i SQLite. Skift til `1` og genstart local-api efter Azure-opdateringen for at tømme køen og aktivere heartbeat. En central API med 0004 kan fortsat modtage schema 3, mens heartbeat først vises efter 0005.
 4. Kør installationen med de eksisterende valg for systemd og kamera. Behold SQLite-filen. Kontrollér rapporteret Pi-heartbeat og efterfølgende aktuelle MQTT-observationer. Ved tilbageførsel bruges den tidligere Pi-version, brokerkonfiguration og eksisterende filer. [Pi-opsætning](../infra/raspberry-pi/OPSAETNING.md)
+
+Kommandoer for den eksisterende Azure-staging og en selvstændig Pi-opdatering står i de to godkendelsesrunbooks. [Azure-staging](AZURE_STAGED_ROLLOUT.md) · [Kopiérbar Pi-opdatering til Rinus](Pi_UPDATE_RINUS.md)
 
 ## Fysisk accept med installeret firmware
 

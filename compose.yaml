@@ -35,6 +35,7 @@ services:
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://127.0.0.1:3000}
       ANDROID_PACKAGE_NAME: ${ANDROID_PACKAGE_NAME:-}
       ANDROID_CERT_SHA256: ${ANDROID_CERT_SHA256:-}
+      RFID_UID_SECRET: ${RFID_UID_SECRET:-}
     depends_on:
       db:
         condition: service_healthy
@@ -44,6 +45,8 @@ services:
   ops:
     <<: *web-isolation
     profiles: [ops]
+    logging:
+      driver: "none"
     image: ${WEB_IMAGE:-smart-udlejningsskab-web:local}
     environment:
       DATABASE_URL: postgres://skab_owner:${POSTGRES_PASSWORD:?}@db:5432/skab

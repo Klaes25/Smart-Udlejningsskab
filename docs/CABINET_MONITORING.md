@@ -40,18 +40,19 @@ Better Auth beskytter dashboardet og det læsende endpoint. Skrivning kontroller
 | Når installeret firmware sender kompatible data | SmartLocker V3 kan levere live DHT22, dør og ESP32-status med det eksisterende firmwareimage, TLS-login, CA og firmware-ID. Den ældre danske MQTT-aftale kan levere de aftalte låge-, låse- og forbindelsesobservationer. Den aftale har intet klimatopic. |
 | Ved en senere enhedsopdatering | Firmware uden en dokumenteret klimakilde har brug for en kompatibel udgiver og tilsluttet sensor for at levere klima. En aktuel fysisk låseposition kræver en positionssensor og en udgiver af `laas/status`. En plaintext-konfigureret enhed skal have en gyldig TLS-konfiguration for at blive integreret. |
 
-Der indgår ingen ændring i den versionsstyrede SmartLocker V3-kilde i denne feature. Følg de separate trin og den fysiske tjekliste før en eventuel produktionsgodkendelse. [Azure-, Pi- og hardwarevejledning](MQTT-firmware.md)
+Der indgår ingen ændring i den versionsstyrede SmartLocker V3-kilde i denne feature. Følg de separate trin og den fysiske tjekliste før en eventuel produktionsgodkendelse. [Azure-staging](AZURE_STAGED_ROLLOUT.md) · [Pi-opdatering til Rinus](Pi_UPDATE_RINUS.md) · [Fysisk tjekliste](MQTT-firmware.md#fysisk-accept-med-installeret-firmware)
 
 ## Testresultater
 
 | Verifikation | Resultat |
 | --- | --- |
-| Vitest mod isoleret PostgreSQL 17 med runtime-rolle | 65 tests bestået. Dækker blandt andet afviste klimaværdier, skabsbinding, idempotens, forsinket sensortid, forbindelsesfrister, hysterese, audit og retention. |
-| Migrationer | Ny database, gentagelse og opgradering fra 0004 med eksisterende testskab og klimahistorik bestået. Drizzle-metadata valideret. |
+| Vitest mod isoleret PostgreSQL 17 med runtime-rolle | 87 tests bestået. Heraf en samdriftsprøve for RFID-registrering og klimaalarm med adskilte tokens. Dækker blandt andet afviste klimaværdier, skabsbinding, idempotens, forsinket sensortid, forbindelsesfrister, hysterese, audit og retention. |
+| Migrationer | Ny database, gentagelse og opgradering fra 0004_esp32 med eksisterende testskab og klimahistorik bestået. Isoleret PostgreSQL-backup og restore bevarede migrationsjournal, klimaobservationer og RFID-kvitteringer. Drizzle-metadata valideret. |
 | Python | Pi local-api 87 tests, Arduino-simulator 17 tests og kameratjeneste 38 tests bestået. |
 | Lokal kæde med syntetisk afsender | Mosquitto 2.0.18 med TLS, samme certifikater og login for `locker-01`, snæver skabs-ACL, direkte levering af retain-publicering og afvisning af retained genafspilning og forkerte identiteter, Pi-udbakke, simuleret HTTPS-udfald med retry, idempotent gensendelse, PostgreSQL og det beskyttede API bestået. |
-| Bidragyderintegration | 74 Vitest-tests bestod i en separat arbejdskopi med RFID-dashboardgrenen og en regenereret RFID-migration 0006. Den publicerede feature inkluderer ikke RFID-branchen. RFID-grenene bruger 0004 ud fra deres tidligere base, så den næste integration skal regenerere journal og snapshot efter den først integrerede gren. |
+| Bidragyderintegration | Den nyere RFID-gren `feature/rfid-enrollment-backend` ved `6a4fd1b` indgår i PR #84. RFID-SQL er bevaret i `0006_rfid_station` med et nyt Drizzle-snapshot. 0000–0005 er bevaret. Kørsel mod en separat RFID-0004-linje afvises af migrationskontrollen. |
 | Playwright mod isoleret PostgreSQL 17 | 9 tests bestået. Dækker rollegrænser, dashboard med og uden data, automatisk opdatering, historik, ændring af grænser, pause i skjult fane, midlertidigt udfald og genetablering. |
+| Sikkerheds- og regressionsprøve | Produceret HTTP-app bestod kontroller af CSP/nonce, sessioner, roller og RFID-stationstokens. En isoleret database med allerede anvendt RFID-0004 blev afvist før DDL. |
 | Webbuild og drift | Typecheck, ESLint, produktionsbuild med Turbopack, build af ops, Docker-image og Compose-konfigurationskontrol bestået. Runtime-image kontrolleret som non-root med skrivebeskyttet rodfilsystem og uden capabilities i den lokale prøve. |
 
 ## Samlet vurdering
