@@ -6,6 +6,7 @@ import threading
 from local_api import database, esp32
 from local_api.beskeder import KAMERA_RESULTAT, LAAGE_STATUS, LAAS_STATUS, UgyldigBesked, fortolk
 from local_api.config import Indstillinger
+from local_api.cabinet_control import CAMERA_TOPICS, ESP_TOPICS, Gateway, message
 
 log = logging.getLogger("local_api.mqtt")
 ARDUINO_FORBINDELSE = "arduino/forbindelse"
@@ -35,6 +36,7 @@ class MqttModtager:
         c.on_disconnect = self._paa_afbrydelse
         c.on_message = self._paa_besked
         self.client = c
+        self.gateway = Gateway(ind, c.publish) if ind.cabinet_control else None
 
     def _tael(self, navn: str) -> None:
         with self._laas:
@@ -45,16 +47,23 @@ class MqttModtager:
             log.error("Broker afviste forbindelsen: %s", reason_code)
             return
         self.forbundet = True
+        if self.gateway:
+            self.gateway.connection(True)
         log.info("Forbundet til %s:%s", self.ind.mqtt_host, self.ind.mqtt_port)
         # Abonnér ved hver forbindelse, så det også sker efter genforbindelse.
         client.subscribe(
             [(f"{self.ind.base_topic}/{emne}", 1) for emne in PI_EMNER]
             + [(f"{self.ind.esp32_topic}/{emne}", 1) for emne in esp32.EMNER]
         )
+        if self.gateway:
+            client.subscribe([(f"{self.ind.base_topic}/{emne}", 1) for emne in CAMERA_TOPICS]
+                             + [(f"{self.ind.esp32_topic}/{emne}", 1) for emne in ESP_TOPICS])
         client.publish(self.topic_forbindelse, "online", qos=1, retain=True)
 
     def _paa_afbrydelse(self, client, userdata, flags, reason_code, properties):
         self.forbundet = False
+        if self.gateway:
+            self.gateway.connection(False)
         if not self._stopper:
             log.warning("Mistede forbindelsen (%s), prøver igen", reason_code)
 
@@ -66,6 +75,9 @@ class MqttModtager:
                 ny = self._esp32_besked(client, emne, msg)
             else:
                 emne = msg.topic.removeprefix(f"{self.ind.base_topic}/")
+                if self.gateway and emne in CAMERA_TOPICS and msg.topic == f"{self.ind.base_topic}/{emne}":
+                    self.gateway.enqueue(emne, message(msg.payload), msg.retain)
+                    return
                 if emne not in PI_EMNER or msg.topic != f"{self.ind.base_topic}/{emne}":
                     raise UgyldigBesked("Ukendt emne")
                 if msg.retain and emne in (*FYSISKE_EMNER, ARDUINO_FORBINDELSE):
@@ -92,7 +104,11 @@ class MqttModtager:
         # derfor publicere retained, uden at vi behandler brokerens replay som ny.
         if emne in ("state", "climate") and msg.retain:
             return False
+        if self.gateway and emne in ESP_TOPICS:
+            return self.gateway.enqueue(emne, message(msg.payload), msg.retain)
         data = esp32.fortolk(emne, msg.payload, self.ind.esp32_locker_id)
+        if self.gateway and emne in ("state", "status"):
+            self.gateway.observe(emne, data)
         if emne == "climate":
             return database.gem(self.ind.db_sti, self.ind.skab,
                                 esp32.klimaobservation(data, self.ind.skab), forny_efter=25)
@@ -108,18 +124,25 @@ class MqttModtager:
             ny = database.journalfoer_esp32(self.ind.db_sti, self.ind.skab, data)
         except ValueError as fejl:
             raise UgyldigBesked(str(fejl)) from fejl
-        if data["type"] != "session_confirmed":
+        if self.gateway:
+            self.gateway.enqueue("event", data)
+        elif data["type"] != "session_confirmed":
             svar = {felt: data[felt] for felt in ("schema", "locker_id", "boot_id", "event_id")}
             svar.update(stored=True, committed=False, cloud_synced=False)
             client.publish(f"{self.ind.esp32_topic}/event/ack", json.dumps(svar), qos=1, retain=False)
         return ny
 
     def start(self) -> None:
+        if self.gateway:
+            self.gateway.start()
         self.client.connect_async(self.ind.mqtt_host, self.ind.mqtt_port, keepalive=30)
         self.client.loop_start()  # baggrundstråd, genforbinder selv
 
     def stop(self) -> None:
         self._stopper = True
+        if self.gateway:
+            self.gateway.connection(False)
+            self.gateway.stop()
         if self.forbundet:
             # Pæn nedlukning: meld selv 'offline' (Last Will bruges kun ved nedbrud).
             self.client.publish(self.topic_forbindelse, "offline", qos=1, retain=True).wait_for_publish(timeout=2)

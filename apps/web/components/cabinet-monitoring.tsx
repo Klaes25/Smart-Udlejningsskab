@@ -1,6 +1,7 @@
 "use client";
 
 import { Cpu, DoorClosed, DoorOpen, Droplets, LockKeyhole, Radio, Server, Thermometer } from "lucide-react";
+import Link from "next/link";
 import { useActionState, useEffect, useState } from "react";
 import { saveCabinetLimits } from "../app/admin/skab-actions";
 import type { CabinetMonitor } from "../lib/cabinet-monitoring";
@@ -102,7 +103,7 @@ function CabinetCard({ item, stale }: { item: CabinetMonitor; stale: boolean }) 
   ];
   const parts = [
     { label: "Låge", icon: hardware.door.label === "Åben" ? DoorOpen : DoorClosed, value: hardware.door },
-    { label: "Lås", icon: LockKeyhole, value: hardware.lock },
+    { label: "Låseposition", icon: LockKeyhole, value: hardware.lock },
     { label: "Raspberry Pi", icon: Cpu, value: hardware.pi },
     { label: "ESP32", icon: Radio, value: hardware.esp32 },
   ];
@@ -135,6 +136,7 @@ function CabinetCard({ item, stale }: { item: CabinetMonitor; stale: boolean }) 
       {item.lastObservation && <p>Seneste observation {at(item.lastObservation)}</p>}
       <p>Seneste kontakt med skabet {item.lastContact ? at(item.lastContact) : "· Ingen data"}</p>
     </div>
+    <div><Link className="text-link" href={`/admin/skabe/${item.id}/afstemning`}>Afstem skab</Link></div>
     <details className="cabinet-details" onToggle={(event) => setHistoryOpen(event.currentTarget.open)}>
       <summary>Klimahistorik</summary>
       {historyOpen && <History id={item.id} latest={climate?.at} />}

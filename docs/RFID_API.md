@@ -108,8 +108,9 @@ undersøg station, session og scan-ID i auditloggen.
 
 PostgreSQL gemmer HMAC-SHA-256 af den kanoniske UID. Kvitteringen gengiver
 UID'en fra den verificerede anmodning, så backend kan bekræfte den uden at
-gemme rå UID. Samme UID kan kun knyttes til én låner, også efter karantæne eller
-permanent tilbagekaldelse. Auditloggen indeholder aktør, handling og
+gemme rå UID. En UID har højst én reservation, også efter karantæne eller
+tilbagekaldelse. Testtilstand giver administratoren mulighed for at frigive
+reservationen. Auditloggen indeholder aktør, handling og
 korrelations-ID'er. Tokens, rå UID og lånernavne indgår ikke i hændelserne.
 
 De to RFID-ruter deler et ét minuts vindue pr. webproces. Grænserne er 90
@@ -117,6 +118,25 @@ anmodninger pr. formgyldigt token, 1.200 formgyldige autentificeringsforsøg i
 alt og 120 anmodninger uden et formgyldigt token. Stationens polling bruger
 cirka 30 anmodninger pr. minut. Brug ingresskontrol for samlet begrænsning
 på tværs af processer, hvis implementeringen skaleres.
+
+## Testtilstand i dashboardet
+
+Sæt `RFID_TEST_MODE=true` i webtjenestens Compose-miljø, og genskab
+webcontaineren, når migration `0007_rfid_test_mode` er anvendt. Flaget er
+som standard `false`. Under **Brugere → Administrér nøglebrik** får en aktiv
+administrator følgende handlinger for tilbagekaldte, reserverede brikker.
+
+- **Genaktivér** ændrer den eksisterende tilknytning til **Aktiv**. Låneren
+  skal være aktiv og uden en anden aktiv brik eller brik i karantæne.
+- **Genregistrér** viser brikken som **Frigivet** og åbner dens UID for en ny
+  tilknytning. Vælg den ønskede låner, start en ny registrering, og scan
+  brikken ved stationen inden fristen.
+
+Begge ændringer journalføres med administrator, låner og brik-ID. Tidligere
+tilknytninger og scan-kvitteringer bevares. Et genforsøg med et gammelt
+scan-ID giver den oprindelige kvittering. Sæt flaget til `false` og genskab
+webcontaineren for at lukke testhandlingerne. Allerede udførte ændringer
+bevares i databasen.
 
 ## Klargøring og tokenhåndtering
 

@@ -7,10 +7,11 @@ import { getDb } from "../../../../../db/client";
 import { AccessDenied, acceptOrigin, authorizeAdmin } from "../../../../../lib/access";
 import { authConfig } from "../../../../../lib/auth";
 import { rfidUidKey, stationIdInput, storedJobIdInput } from "../../../../../lib/rfid-protocol";
-import { cancelRfidJob, RfidConflict, setRfidTagState, startRfidJob } from "../../../../../lib/rfid-station";
+import { cancelRfidJob, RfidConflict, setRfidTagState, startRfidJob, testRfidTag } from "../../../../../lib/rfid-station";
 import { currentActor } from "../../../../../lib/session";
 
-type RfidIntent = "start" | "cancel" | "quarantined" | "revoked";
+const rfidIntent = z.enum(["start", "cancel", "quarantined", "revoked", "reactivate", "release"]);
+type RfidIntent = z.infer<typeof rfidIntent>;
 export type RfidActionState = { error?: string };
 
 export async function manageRfid(
@@ -20,7 +21,7 @@ export async function manageRfid(
     if (!acceptOrigin((await headers()).get("origin"), authConfig().baseURL)) throw new AccessDenied();
     const admin = authorizeAdmin(await currentActor());
     const id = storedJobIdInput.parse(rawId);
-    const intent = z.enum(["start", "cancel", "quarantined", "revoked"]).parse(rawIntent);
+    const intent = rfidIntent.parse(rawIntent);
     const db = getDb();
     if (intent === "start") {
       const station = stationIdInput.parse(form.get("station"));
@@ -33,6 +34,8 @@ export async function manageRfid(
       await startRfidJob(db, admin, id, station, key);
     } else if (intent === "cancel") {
       await cancelRfidJob(db, admin, id, storedJobIdInput.parse(form.get("job")));
+    } else if (intent === "reactivate" || intent === "release") {
+      await testRfidTag(db, admin, id, storedJobIdInput.parse(form.get("tag")), intent);
     } else {
       await setRfidTagState(db, admin, id, storedJobIdInput.parse(form.get("tag")), intent);
     }

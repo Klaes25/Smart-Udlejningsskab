@@ -161,6 +161,44 @@ Den særskilte Azure-testbackend `skab-pi-dev` kører med migration `0004_esp32_
 
 Administrationspanelet viser DHT22, låge, særskilt låsepositionsmåling samt hver sin forbindelsesstatus for Raspberry Pi og ESP32. Historik bruger de samme observationer, som Pi gemmer under internetudfald. Konfigurerbare klimagrænser og tilstandsskift journalføres centralt. Den fysiske prøve koordineres med Pi- og firmwareansvarlige efter gennemgang af kontrakten. [Teknisk rapport](CABINET_MONITORING.md) · [MQTT-aftale](MQTT.md)
 
+## RFID-testtilstand · 5. december 2026
+
+Under **Brugere → Administrér
+nøglebrik** kan administratorer genaktivere eller frigive tilbagekaldte
+brikker, når webtjenesten har `RFID_TEST_MODE=true`. Frigivne brikker kan
+registreres via stationens sædvanlige arbejdsgang. [RFID API og drift](RFID_API.md#testtilstand-i-dashboardet)
+
+På isoleret PostgreSQL 17 bestod 90 Vitest-tests og sikkerhedsscriptet.
+Chromium bestod 10 prøver med testtilstand slået til samt RFID-prøven med den
+slået fra. En simuleret station sendte samme brik i en ny registrering efter
+frigivelse. De første browserkørsler blev blokeret af værtsmiljøets manglende
+biblioteks- og fontkonfiguration og blev gentaget med begge dele på plads.
+Typecheck, lint, Drizzle, Compose, Docker-build og opgradering fra 0006 med
+bevaret brikhistorik og kvittering bestod.
+
+Azure-prototypen `skab-pi-dev` kører `skab-pi-dev:rfid-test-3c490b42bee9`
+med migration 0007 og testtilstand slået til. HTTPS-kontrollen bekræftede
+login og adgangsbeskyttelse for briksiden samt RFID-, Pi- og admin-API.
+Browserhandlingerne blev prøvet med isolerede testdata og en simuleret
+station. Udrulningskontrollen omfattede ingen fysisk RFID-registrering.
+
+## SmartLocker V3 adgang og gendannelse
+
+Styringsforløbet bruger Azure til RFID-autorisation og holdbare udlån, Pi
+til lokal journal og kamera og ESP32 til fysisk låge, relæ og
+lokal gendannelsestilstand. En administrator kan afstemme journal og
+beholdning i dashboardet. Den eksisterende klima- og kontaktintegration
+bevares. [Udrulning efter review](CABINET_INTEGRATION.md)
+
+Kontroller bestod med 92 Vitest-tests på isolerede PostgreSQL 17-databaser,
+10 Chromium-prøver, 88 Pi-tests, 39 kameratests og 17 simulatortests.
+Produktionsbuild, typecheck, lint, Drizzle, Compose og sikkerhedsscriptet
+bestod. En isoleret ende-til-ende-prøve brugte autentificeret TLS-Mosquitto,
+Pi-gateway, web-API over loopback og PostgreSQL. Den simulerede ESP32 og
+kameraet. Prøven gennemførte journalsynkronisering af 11 poster, manuel
+afstemning, et udlån, en aflevering, dubletter og broker-/internetudfald.
+Den fysiske ESP32, Pi-kameraet og låsen afventer acceptprøven efter review.
+
 ## Åbne beslutninger og næste milepæle
 
 - Aftal kontogendannelse, administrator-MFA, datalagring og godkendt backup-/restore-proces, før persondata lægges ind i et delt miljø.

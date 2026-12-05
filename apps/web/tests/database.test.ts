@@ -9,7 +9,7 @@ import { cabinetClimateHistory, monitorCabinets, pruneMonitoring } from "../lib/
 import { describeCabinetState } from "../lib/cabinet-state";
 import { changeEquipment, dashboardMetrics, findEquipment, latestCabinetReadings, listCabinets, listEquipment, listEvents, listLoans, listUsers, readData } from "../lib/data";
 import { findCabinetByToken, receiveObservations } from "../lib/pi-ingest";
-import { cancelRfidJob, findRfidStation, pollRfidJob, receiveRfidScan, rfidDashboard, setRfidTagState, startRfidJob } from "../lib/rfid-station";
+import { cancelRfidJob, findRfidStation, pollRfidJob, receiveRfidScan, rfidDashboard, setRfidTagState, startRfidJob, testRfidTag } from "../lib/rfid-station";
 import { changeUser } from "../lib/users";
 import { createFirstAdmin, issueCabinetToken, issueStationToken, revokeCabinetToken, revokeStationToken } from "../scripts/ops";
 
@@ -567,6 +567,107 @@ describe.skipIf(!ownerUrl || !appUrl)("isoleret PostgreSQL 17 med migreret tom d
       await expect(db.update(rfidTag).set({ state: "active" }).where(eq(rfidTag.id, tag.id))).rejects.toThrow();
       expect((await listEvents(db)).filter((row) => row.type === "rfid_card_state" && row.description.includes(tag.id)))
         .toHaveLength(2);
+    });
+
+    it("afviser testhandlinger uden flag, gyldig administrator og korrekt brikejer", async () => {
+      const { db, administrator, first, second, token, start, scan } = await fixture();
+      await start(first.id);
+      expect(await receiveRfidScan(db, token, await scan(), key)).toMatchObject({ status: 200 });
+      const [tag] = await db.select().from(rfidTag).where(eq(rfidTag.userId, first.id));
+      await setRfidTagState(db, administrator, first.id, tag.id, "revoked");
+
+      vi.stubEnv("RFID_TEST_MODE", undefined);
+      try {
+        await expect(testRfidTag(db, administrator, first.id, tag.id, "reactivate")).rejects.toThrow("slået fra");
+        vi.stubEnv("RFID_TEST_MODE", "TRUE");
+        await expect(testRfidTag(db, administrator, first.id, tag.id, "release")).rejects.toThrow("slået fra");
+        expect(await db.execute(sql`
+          select public.transition_rfid_test_card(${administrator.id}, ${first.id}, ${tag.id}, 'release') as outcome
+        `)).toEqual([expect.objectContaining({ outcome: "denied" })]);
+
+        vi.stubEnv("RFID_TEST_MODE", "true");
+        await expect(testRfidTag(db, first, first.id, tag.id, "release")).rejects.toThrow("Administratoradgang");
+        await expect(testRfidTag(db, { ...first, role: "admin" }, first.id, tag.id, "reactivate")).rejects.toThrow();
+        await expect(testRfidTag(db, administrator, second.id, tag.id, "release")).rejects.toThrow("reserveret");
+        await expect(db.transaction(async (tx) => {
+          await tx.execute(sql`select set_config('skab.rfid_test_mode', 'true', true)`);
+          await tx.update(rfidTag).set({ state: "active" }).where(eq(rfidTag.id, tag.id));
+        })).rejects.toThrow();
+        expect((await rfidDashboard(db, first.id)).tags).toEqual([
+          expect.objectContaining({ id: tag.id, state: "revoked", releasedAt: null }),
+        ]);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
+    it("genaktiverer samme tilknytning og frigiver til ny registrering med uændret historik", async () => {
+      const { db, administrator, first, second, token, start, scan } = await fixture();
+      await start(first.id);
+      const original = await scan();
+      const receipt = await receiveRfidScan(db, token, original, key);
+      expect(receipt).toMatchObject({ status: 200 });
+      const [tag] = await db.select().from(rfidTag).where(eq(rfidTag.userId, first.id));
+      await setRfidTagState(db, administrator, first.id, tag.id, "revoked");
+
+      vi.stubEnv("RFID_TEST_MODE", "true");
+      try {
+        await testRfidTag(db, administrator, first.id, tag.id, "reactivate");
+        expect((await rfidDashboard(db, first.id)).tags).toEqual([
+          expect.objectContaining({ id: tag.id, state: "active", releasedAt: null }),
+        ]);
+        await expect(testRfidTag(db, administrator, first.id, tag.id, "release")).rejects.toThrow("tilbagekaldt");
+        await setRfidTagState(db, administrator, first.id, tag.id, "revoked");
+        const competing = await Promise.allSettled([
+          testRfidTag(db, administrator, first.id, tag.id, "release"),
+          testRfidTag(db, administrator, first.id, tag.id, "release"),
+        ]);
+        expect(competing.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+        await expect(testRfidTag(db, administrator, first.id, tag.id, "reactivate")).rejects.toThrow("reserveret");
+      } finally {
+        vi.unstubAllEnvs();
+      }
+
+      await start(second.id);
+      const next = { ...await scan(), uid: original.uid };
+      expect(await receiveRfidScan(db, token, next, key)).toMatchObject({ status: 200 });
+      expect(await receiveRfidScan(db, token, original, key)).toEqual(receipt);
+      expect(await db.select().from(rfidTag).where(eq(rfidTag.digest, tag.digest))).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: tag.id, userId: first.id, state: "revoked", releasedAt: expect.any(Date) }),
+        expect.objectContaining({ userId: second.id, state: "active", releasedAt: null }),
+      ]));
+      const audit = (await listEvents(db)).filter((row) => row.type === "rfid_card_state" && row.description.includes(tag.id));
+      expect(audit.filter((row) => row.description.includes("testtilstand")).map((row) => row.description)).toEqual(
+        expect.arrayContaining([expect.stringContaining("genaktiveret"), expect.stringContaining("frigivet")]),
+      );
+      expect(audit).toHaveLength(4);
+    });
+
+    it("afviser genaktivering med en anden brik og ruller frigivelse tilbage ved auditfejl", async () => {
+      const { db, administrator, first, token, start, scan } = await fixture();
+      await start(first.id);
+      expect(await receiveRfidScan(db, token, await scan(), key)).toMatchObject({ status: 200 });
+      const [tag] = await db.select().from(rfidTag).where(eq(rfidTag.userId, first.id));
+      await setRfidTagState(db, administrator, first.id, tag.id, "revoked");
+      await start(first.id);
+      expect(await receiveRfidScan(db, token, await scan(), key)).toMatchObject({ status: 200 });
+
+      vi.stubEnv("RFID_TEST_MODE", "true");
+      const raw = owner!.db;
+      try {
+        await expect(testRfidTag(db, administrator, first.id, tag.id, "reactivate")).rejects.toThrow("anden registreret brik");
+        await raw.execute(sql`alter table events add constraint test_rfid_release_audit_failure
+          check (description not like 'RFID-brik frigivet til genregistrering i testtilstand%') not valid`);
+        try {
+          await expect(testRfidTag(db, administrator, first.id, tag.id, "release")).rejects.toThrow();
+          expect((await rfidDashboard(db, first.id)).tags)
+            .toContainEqual(expect.objectContaining({ id: tag.id, state: "revoked", releasedAt: null }));
+        } finally {
+          await raw.execute(sql`alter table events drop constraint test_rfid_release_audit_failure`);
+        }
+      } finally {
+        vi.unstubAllEnvs();
+      }
     });
 
     it("gemmer endelige afvisninger for udløb, annullering og inaktiv låner", async () => {

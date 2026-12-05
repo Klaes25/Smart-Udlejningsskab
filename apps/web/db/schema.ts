@@ -10,7 +10,7 @@ export const cabinetStatuses = pgEnum("cabinet_status", ["unknown", "in_service"
 export const observationTopics = pgEnum("observation_topic", ["kamera/resultat", "laage/status", "laas/status",
   "arduino/forbindelse", "pi/forbindelse", "status", "state", "climate", "pi/heartbeat"]);
 export const eventTypes = pgEnum("event_type", ["equipment_created", "equipment_updated", "equipment_archived", "loan_created", "loan_returned",
-  "user_created", "user_updated", "user_activated", "user_deactivated", "cabinet_thresholds_updated", "cabinet_climate_changed", "rfid_enrollment", "rfid_card_state", "rfid_station_token"]);
+  "user_created", "user_updated", "user_activated", "user_deactivated", "cabinet_thresholds_updated", "cabinet_climate_changed", "rfid_enrollment", "rfid_card_state", "rfid_station_token", "cabinet_access"]);
 
 export const user = pgTable("users", {
   id: uuid().primaryKey().defaultRandom(),
@@ -170,13 +170,16 @@ export const rfidJob = pgTable("rfid_jobs", {
 
 export const rfidTag = pgTable("rfid_tags", {
   id: uuid().primaryKey().defaultRandom(),
-  digest: varchar({ length: 64 }).notNull().unique(),
+  digest: varchar({ length: 64 }).notNull(),
   userId: uuid("user_id").notNull().references(() => user.id),
   state: rfidTagState().notNull().default("active"),
   createdAt: instant("created_at").notNull().defaultNow(),
+  releasedAt: instant("released_at"),
 }, (t) => [
   check("rfid_tag_digest_format", sql`${t.digest} ~ '^[a-f0-9]{64}$'`),
+  check("rfid_tag_released_revoked", sql`${t.releasedAt} is null or ${t.state} = 'revoked'`),
   index("rfid_tag_user_created_idx").on(t.userId, t.createdAt),
+  uniqueIndex("rfid_one_reserved_tag_per_digest").on(t.digest).where(sql`${t.releasedAt} is null`),
   uniqueIndex("rfid_one_current_tag_per_user").on(t.userId).where(sql`${t.state} <> 'revoked'`),
 ]);
 
@@ -209,4 +212,60 @@ export const rfidUidConfig = pgTable("rfid_uid_config", {
 }, (t) => [
   check("rfid_uid_config_singleton", sql`${t.id}`),
   check("rfid_uid_config_hash_format", sql`${t.fingerprint} ~ '^[a-f0-9]{64}$'`),
+]);
+
+export const cabinetControl = pgTable("cabinet_control", {
+  cabinetId: uuid("cabinet_id").primaryKey().references(() => cabinet.id),
+  equipmentId: uuid("equipment_id").unique().references(() => equipment.id),
+  cameraLabel: varchar("camera_label", { length: 64 }),
+  state: jsonb().$type<import("../lib/cabinet-control-protocol.ts").CabinetWireState>(),
+  seenAt: instant("seen_at"),
+  recovery: jsonb().$type<import("../lib/cabinet-control-protocol.ts").RecoveryCommand>(),
+  recoveryUntil: instant("recovery_until"),
+}, (t) => [
+  check("cabinet_control_assignment", sql`(${t.equipmentId} is null) = (${t.cameraLabel} is null)`),
+]);
+
+export const cabinetAccess = pgTable("cabinet_access", {
+  id: varchar({ length: 32 }).primaryKey(),
+  cabinetId: uuid("cabinet_id").notNull().references(() => cabinet.id),
+  bootId: varchar("boot_id", { length: 32 }).notNull(),
+  requestId: varchar("request_id", { length: 32 }).notNull(),
+  equipmentId: uuid("equipment_id").references(() => equipment.id),
+  userId: uuid("user_id").references(() => user.id),
+  digest: varchar({ length: 64 }).notNull(),
+  action: varchar({ length: 8 }).$type<"loan" | "return">(),
+  cameraLabel: varchar("camera_label", { length: 64 }),
+  status: varchar({ length: 12 }).$type<"denied" | "open" | "finished" | "abandoned">().notNull(),
+  createdAt: instant("created_at").notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex("cabinet_access_request").on(t.cabinetId, t.bootId, t.requestId),
+  uniqueIndex("cabinet_access_open").on(t.cabinetId).where(sql`${t.status} = 'open'`),
+  check("cabinet_access_status", sql`${t.status} in ('denied', 'open', 'finished', 'abandoned')`),
+  check("cabinet_access_action", sql`${t.action} in ('loan', 'return')`),
+]);
+
+export const cabinetJournal = pgTable("cabinet_journal", {
+  cabinetId: uuid("cabinet_id").notNull().references(() => cabinet.id),
+  eventId: varchar("event_id", { length: 32 }).notNull(),
+  kind: varchar({ length: 32 }).notNull(),
+  sessionId: varchar("session_id", { length: 32 }).notNull(),
+  data: jsonb().$type<Omit<import("../lib/cabinet-control-protocol.ts").CabinetJournalEvent, "uid">>().notNull(),
+  fingerprint: varchar({ length: 64 }).notNull(),
+  needsReview: boolean("needs_review").notNull().default(false),
+  confirmed: boolean().notNull().default(false),
+  createdAt: instant("created_at").notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex("cabinet_journal_event").on(t.cabinetId, t.eventId),
+  index("cabinet_journal_session").on(t.cabinetId, t.sessionId),
+  index("cabinet_journal_review").on(t.cabinetId).where(sql`${t.needsReview}`),
+]);
+
+export const cabinetCapture = pgTable("cabinet_captures", {
+  id: varchar({ length: 32 }).primaryKey(),
+  sessionId: varchar("session_id", { length: 32 }).notNull().references(() => cabinetAccess.id),
+  outcome: varchar({ length: 12 }).$type<"accepted" | "wrong_item" | "uncertain" | "error">().notNull(),
+  frame: varchar({ length: 36 }).notNull(),
+}, (t) => [
+  check("cabinet_capture_outcome", sql`${t.outcome} in ('accepted', 'wrong_item', 'uncertain', 'error')`),
 ]);

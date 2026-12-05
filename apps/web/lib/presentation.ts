@@ -7,6 +7,7 @@ export const eventLabels: Record<EventRow["type"], string> = {
   user_activated: "Bruger aktiveret", user_deactivated: "Bruger deaktiveret",
   cabinet_thresholds_updated: "Klimagrænser ændret", cabinet_climate_changed: "Klimatilstand ændret",
   rfid_enrollment: "RFID-registrering", rfid_card_state: "Brikstatus ændret", rfid_station_token: "RFID-station",
+  cabinet_access: "Skabsadgang og afstemning",
   loan_created: "Udlån", loan_returned: "Aflevering",
 };
 export const cabinetLabels = { unknown: "Ukendt", in_service: "Registreret i drift", out_of_service: "Registreret ude af drift" };
