@@ -79,6 +79,7 @@ psql_test skab_upgrade < drizzle/0003_pi_observations.sql
 psql_test skab_upgrade < drizzle/0004_esp32_observations.sql
 psql_test skab_upgrade < drizzle/0005_cabinet_monitoring.sql
 psql_test skab_upgrade < drizzle/0006_rfid_station.sql
+psql_test skab_upgrade < drizzle/0007_rfid_test_mode.sql
 test "$(docker exec "$pg" psql -XAtq -U skab_owner -d skab_upgrade -c 'select count(*) from loans join users on users.id=loans.user_id where users.active')" = 1
 export RFID_UID_SECRET=$(openssl rand -hex 32)
 export TEST_RFID_SESSION=00000000-0000-4000-8000-000000000003

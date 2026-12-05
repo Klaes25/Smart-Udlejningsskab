@@ -12,6 +12,10 @@ const nowInDatabase = sql`clock_timestamp()`;
 
 export class RfidConflict extends Error {}
 
+export function rfidTestModeEnabled() {
+  return process.env.RFID_TEST_MODE === "true";
+}
+
 // The account and RFID mutations share a transaction lock with administrator bootstrap.
 export const lockRfidAccounts = (tx: Tx) => tx.execute(sql`select pg_advisory_xact_lock(180309471)`);
 
@@ -50,8 +54,9 @@ export async function rfidDashboard(db: Database, userId: string) {
         order by created_at desc limit 1
       )`,
     }).from(rfidJob).where(eq(rfidJob.userId, userId)).orderBy(desc(rfidJob.createdAt), desc(rfidJob.id)).limit(1),
-    db.select({ id: rfidTag.id, state: rfidTag.state, createdAt: rfidTag.createdAt }).from(rfidTag)
-      .where(eq(rfidTag.userId, userId)).orderBy(desc(rfidTag.createdAt)).limit(25),
+    db.select({ id: rfidTag.id, state: rfidTag.state, createdAt: rfidTag.createdAt, releasedAt: rfidTag.releasedAt })
+      .from(rfidTag).where(eq(rfidTag.userId, userId))
+      .orderBy(sql`(${rfidTag.state} <> 'revoked') desc`, desc(rfidTag.createdAt), desc(rfidTag.id)).limit(25),
   ]);
   return { stations, job, tags };
 }
@@ -121,6 +126,22 @@ export async function setRfidTagState(
       type: "rfid_card_state", objectId: borrowerId, userId: admin.id,
       description: `${state === "quarantined" ? "RFID-brik sat i karantæne" : "RFID-brik tilbagekaldt"} (${tagId})`,
     });
+  });
+}
+
+export async function testRfidTag(
+  db: Database, actor: Actor | null, borrowerId: string, tagId: string, intent: "reactivate" | "release",
+) {
+  const admin = authorizeAdmin(actor);
+  if (!rfidTestModeEnabled()) throw new RfidConflict("RFID-testtilstand er slået fra.");
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`select set_config('skab.rfid_test_mode', 'true', true)`);
+    const [result] = await tx.execute<{ outcome: "ok" | "denied" | "unavailable" | "blocked" }>(sql`
+      select public.transition_rfid_test_card(${admin.id}::uuid, ${borrowerId}::uuid, ${tagId}::uuid, ${intent}) as outcome
+    `);
+    if (result.outcome === "denied") throw new AccessDenied();
+    if (result.outcome === "blocked") throw new RfidConflict("Låneren skal være aktiv og uden en anden registreret brik.");
+    if (result.outcome !== "ok") throw new RfidConflict("Brikken skal være tilbagekaldt og fortsat reserveret til låneren.");
   });
 }
 

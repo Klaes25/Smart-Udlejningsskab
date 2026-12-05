@@ -42,6 +42,10 @@ printf '%s' "$E2E_ADMIN_PASSWORD" | DATABASE_URL="$owner_url" \
 # Et testskab med token, så testene kan sende hændelser ad samme vej som Pi-tjenesten.
 E2E_CABINET_TOKEN=$(DATABASE_URL="$owner_url" node --disable-warning=ExperimentalWarning scripts/ops.ts cabinet-token skab1 "E2E-skab")
 export E2E_CABINET_TOKEN
+E2E_RFID_TOKEN=$(DATABASE_URL="$owner_url" node --disable-warning=ExperimentalWarning scripts/ops.ts rfid-station-token e2e-enroller)
+RFID_UID_SECRET=$(openssl rand -hex 32)
+export E2E_RFID_TOKEN RFID_UID_SECRET
+export RFID_TEST_MODE="${RFID_TEST_MODE:-true}"
 
 npx next build >/dev/null
 

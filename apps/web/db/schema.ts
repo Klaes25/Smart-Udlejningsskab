@@ -170,13 +170,16 @@ export const rfidJob = pgTable("rfid_jobs", {
 
 export const rfidTag = pgTable("rfid_tags", {
   id: uuid().primaryKey().defaultRandom(),
-  digest: varchar({ length: 64 }).notNull().unique(),
+  digest: varchar({ length: 64 }).notNull(),
   userId: uuid("user_id").notNull().references(() => user.id),
   state: rfidTagState().notNull().default("active"),
   createdAt: instant("created_at").notNull().defaultNow(),
+  releasedAt: instant("released_at"),
 }, (t) => [
   check("rfid_tag_digest_format", sql`${t.digest} ~ '^[a-f0-9]{64}$'`),
+  check("rfid_tag_released_revoked", sql`${t.releasedAt} is null or ${t.state} = 'revoked'`),
   index("rfid_tag_user_created_idx").on(t.userId, t.createdAt),
+  uniqueIndex("rfid_one_reserved_tag_per_digest").on(t.digest).where(sql`${t.releasedAt} is null`),
   uniqueIndex("rfid_one_current_tag_per_user").on(t.userId).where(sql`${t.state} <> 'revoked'`),
 ]);
 

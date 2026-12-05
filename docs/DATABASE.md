@@ -88,6 +88,16 @@ med kolonnegrants samt opdatere sessionens og brikkens status. Den kan
 hverken ændre tokens eller slette RFID-poster. En trigger afviser ændring
 eller sletning af scan-kvitteringer. Den additivt ændrede audit-enum
 indeholder `rfid_enrollment`, `rfid_card_state` og `rfid_station_token`.
+
+Migration `0007_rfid_test_mode` tilføjer et frigivelsestidspunkt til
+brikhistorikken. Det unikke digest-indeks omfatter alle reserverede brikker,
+også tilbagekaldte. En frigivet post beholder ejer og digest, og en ny
+registrering opretter en selvstændig tilknytning. Funktionen til testtilstand
+kræver et transaktionslokalt flag og kontrollerer administratoren igen i
+PostgreSQL. Den deler lås med konto- og registreringsændringer og skriver
+audit i samme transaktion. Runtime har fortsat ingen direkte skriveret til
+frigivelsestidspunktet, og almindelig statusopdatering kan ikke genaktivere
+en brik.
 [RFID API og drift](RFID_API.md)
 
 

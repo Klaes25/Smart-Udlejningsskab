@@ -76,6 +76,10 @@ Kræver Docker og imaget `postgres:17-bookworm`. Testene kan ikke køres mod en 
 
 ## RFID-registreringsstation
 
+I prototypemiljøet giver `RFID_TEST_MODE=true` administratorer adgang til
+**Genaktivér** og **Genregistrér** under **Brugere → Administrér nøglebrik**.
+Flaget er som standard `false`. [Arbejdsgang og drift](docs/RFID_API.md#testtilstand-i-dashboardet)
+
 Personale kan oprette en låner, vælge en RFID-station og knytte en brik til
 kontoen i dashboardet. ESP32-stationen henter jobbet og sender brikkens UID til
 webappen over HTTPS. Følg [klargøring og API-kontrakt](docs/RFID_API.md) for

@@ -5,7 +5,7 @@ import { Badge, PageHeading, Panel } from "../../../../../components/ui";
 import { findUser, readData } from "../../../../../lib/data";
 import { formatDate } from "../../../../../lib/presentation";
 import { storedJobIdInput } from "../../../../../lib/rfid-protocol";
-import { rfidDashboard } from "../../../../../lib/rfid-station";
+import { rfidDashboard, rfidTestModeEnabled } from "../../../../../lib/rfid-station";
 import { adminForPage } from "../../../../../lib/session";
 
 export const metadata = { title: "Nøglebrik" };
@@ -25,16 +25,18 @@ export default async function RfidPage({ params }: PageProps<"/admin/brugere/[id
   const member = await readData((db) => findUser(db, id.data));
   if (member?.role !== "borrower") notFound();
   const { stations, job, tags } = await readData((db) => rfidDashboard(db, member.id));
+  const testMode = rfidTestModeEnabled();
   const currentTag = tags.some((tag) => tag.state !== "revoked");
   const pending = job?.state === "pending" && job.remainingSeconds > 0 && member.active;
   const state = job?.state === "pending" && !pending ? (job.remainingSeconds > 0 ? "cancelled" : "expired") : job?.state;
+  const jobLabel = state === "completed" && !currentTag ? "Registrering afsluttet" : state && jobLabels[state];
 
   return <>
     <PageHeading title={`Nøglebrik · ${member.name}`} description="Registrér og administrér lånerens nøglebrik."
       action={<Link className="button outline-button" href={`/admin/brugere/${member.id}`}>Tilbage til bruger</Link>} />
     <Panel title="Registrering">
       <div className="equipment-form form-stack">
-        {job && state && <p role="status"><Badge tone={state === "completed" ? "green" : "amber"}>{jobLabels[state]}</Badge>{" "}
+        {job && jobLabel && <p role="status"><Badge tone={state === "completed" && currentTag ? "green" : "amber"}>{jobLabel}</Badge>{" "}
           {job.stationId}</p>}
         {job?.rejection && state === "cancelled" && <p role="status">
           {job.rejection === "user_has_card" ? "Låneren har allerede en registreret brik."
@@ -59,7 +61,7 @@ export default async function RfidPage({ params }: PageProps<"/admin/brugere/[id
     </Panel>
     <Panel title="Brikker">
       {tags.length ? <ul className="divide-y divide-line">{tags.map((tag) => <li className="event-row" key={tag.id}>
-        <div><Badge tone={tag.state === "active" ? "green" : "amber"}>{tagLabels[tag.state]}</Badge>{" "}
+        <div><Badge tone={tag.state === "active" ? "green" : "amber"}>{tag.releasedAt ? "Frigivet" : tagLabels[tag.state]}</Badge>{" "}
           <time dateTime={tag.createdAt.toISOString()}>{formatDate(tag.createdAt, true)}</time></div>
         <div className="flex flex-wrap gap-2">
           {tag.state === "active" && <RfidForm userId={member.id} intent="quarantined" label="Sæt i karantæne"
@@ -67,9 +69,18 @@ export default async function RfidPage({ params }: PageProps<"/admin/brugere/[id
             <input type="hidden" name="tag" value={tag.id} />
           </RfidForm>}
           {tag.state !== "revoked" && <RfidForm userId={member.id} intent="revoked" label="Tilbagekald"
-            confirmMessage="Tilbagekald denne brik permanent?">
+            confirmMessage={testMode ? "Tilbagekald denne brik?" : "Tilbagekald denne brik permanent?"}>
             <input type="hidden" name="tag" value={tag.id} />
           </RfidForm>}
+          {testMode && tag.state === "revoked" && !tag.releasedAt && <>
+            {member.active && !currentTag && <RfidForm userId={member.id} intent="reactivate" label="Genaktivér">
+              <input type="hidden" name="tag" value={tag.id} />
+            </RfidForm>}
+            <RfidForm userId={member.id} intent="release" label="Genregistrér"
+              confirmMessage="Frigiv brikken? Start derefter en ny brikregistrering ved RFID-stationen.">
+              <input type="hidden" name="tag" value={tag.id} />
+            </RfidForm>
+          </>}
         </div>
       </li>)}</ul> : <p className="equipment-form">Der er endnu ingen brik på kontoen.</p>}
     </Panel>

@@ -71,7 +71,10 @@ proceslokale grænser for autentificeringsforsøg og polling.
 
 Rå UID'er indgår kun i stationens scan og den matchende kvittering over TLS.
 Databasen gemmer et nøglebundet HMAC-digest. Beskyt og behold UID-nøglen ved
-backup og rollback. Tilbagekaldte UID'er reserveres til deres oprindelige
-ejer. Transaktionslås, begrænsede grants og constraints beskytter status,
+backup og rollback. Tilbagekaldte UID'er forbliver reserveret, indtil en aktiv
+administrator frigiver dem med det serverstyrede `RFID_TEST_MODE=true`.
+Testhandlingerne kræver samme origin- og sessionskontrol som øvrige
+administrationshandlinger. PostgreSQL bekræfter rolle, brikstatus og ejer og
+journalfører ændringen atomisk. Transaktionslås, begrænsede grants og constraints beskytter status,
 idempotens og audit. En UID kan kopieres og giver ingen adgang til låsen.
 [RFID-kontrakt og drift](RFID_API.md)
