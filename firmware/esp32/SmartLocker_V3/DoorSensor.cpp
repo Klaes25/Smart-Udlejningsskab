@@ -2,7 +2,7 @@
 #include "Config.h"
 
 void DoorSensor::begin() {
-    pinMode(Config::Pins::DOOR,INPUT_PULLUP);
+    pinMode(Config::Pins::DOOR,Config::Door::INPUT_MODE);
     raw_=digitalRead(Config::Pins::DOOR);
     rawSince_=millis();
 }

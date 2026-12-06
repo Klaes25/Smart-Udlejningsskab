@@ -67,6 +67,17 @@ void StationNetwork::loop() {
   const bool connected = WiFi.status() == WL_CONNECTED;
   if (connected && !wasConnected_) {
     Serial.println("[NET] WiFi tilsluttet; henter tid via NTP.");
+    Serial.print("[NET] IP: ");
+    Serial.println(WiFi.localIP());
+
+    Serial.print("[NET] Gateway: ");
+    Serial.println(WiFi.gatewayIP());
+
+    Serial.print("[NET] DNS 1: ");
+    Serial.println(WiFi.dnsIP(0));
+
+    Serial.print("[NET] DNS 2: ");
+    Serial.println(WiFi.dnsIP(1));
     configTime(0, 0, Secrets::NTP_SERVER_1, Secrets::NTP_SERVER_2);
   } else if (!connected && wasConnected_) {
     Serial.println("[NET] WiFi afbrudt. En evt. gemt scanning bevares.");

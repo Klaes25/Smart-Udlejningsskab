@@ -4,11 +4,11 @@
 
 namespace Config {
 namespace Pins {
-constexpr uint8_t RFID_SS = 21;
-constexpr uint8_t RFID_RST = 27;
-constexpr uint8_t RFID_SCK = 18;
-constexpr uint8_t RFID_MISO = 19;
-constexpr uint8_t RFID_MOSI = 23;
+constexpr uint8_t RFID_SS = 10;
+constexpr uint8_t RFID_RST = 9;
+constexpr uint8_t RFID_SCK = 12;
+constexpr uint8_t RFID_MISO = 13;
+constexpr uint8_t RFID_MOSI = 11;
 }
 namespace Station {
 constexpr char ID[] = "enroller-01";
