@@ -21,9 +21,10 @@ constexpr uint32_t RESULT_TIMEOUT_MS=30000, EVENT_RETRY_MS=2000;
 constexpr uint32_t STATE_PUBLISH_MS=5000;
 }
 namespace Door {
-// Kontroller Serial Monitor med magneten tæt på/væk. Vend LOW/HIGH om ved behov.
-// En afbrudt ledning bliver HIGH med INPUT_PULLUP; ved LOW=lukket nægtes ny adgang.
-constexpr uint8_t CLOSED_LEVEL=LOW;
+// Kontroller signalniveauet med åben og lukket låge.
+constexpr uint8_t CLOSED_LEVEL=HIGH;
+// Træk GPIO mod åben ved en afbrudt signalledning.
+constexpr uint8_t INPUT_MODE=CLOSED_LEVEL==HIGH?INPUT_PULLDOWN:INPUT_PULLUP;
 }
 namespace Relay {
 // Bevidst bevaret fra V2: begynd med tørtest uden fysisk tilsluttet lås.
