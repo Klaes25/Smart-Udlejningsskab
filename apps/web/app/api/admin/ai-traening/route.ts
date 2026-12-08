@@ -37,13 +37,16 @@ export async function GET(request: Request) {
     }
     const cabinet = uuidSchema.safeParse(query.get("cabinet"));
     if (!cabinet.success) return fail(400, "Vælg et skab.");
-    if (query.get("export") === "1") {
+    const exportType = query.get("export");
+    if (exportType === "1" || exportType === "raw") {
+      const mode = exportType === "raw" ? "raw" : "split";
       if (exporting || !exportRate(actor.id)) return fail(429, "Vent lidt før næste eksport.");
       exporting = true;
       try {
-        const zipped = exportDataset(cabinet.data, await datasetRows(db, cabinet.data));
+        const zipped = exportDataset(cabinet.data, await datasetRows(db, cabinet.data, mode), mode);
         return new Response(new Uint8Array(zipped), { headers: {
-          ...headers, "Content-Type": "application/zip", "Content-Disposition": 'attachment; filename="udlaansskab-dataset.zip"',
+          ...headers, "Content-Type": "application/zip", "Content-Disposition": mode === "raw" ? 'attachment; filename="udlaansskab-billeder.zip"'
+            : 'attachment; filename="udlaansskab-dataset.zip"',
         } });
       } finally {
         exporting = false;
