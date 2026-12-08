@@ -36,8 +36,9 @@ static_assert(PULSE_MS>=50 && PULSE_MS<=1000,"Puls skal være 50-1000 ms");
 static_assert(MIN_INTERVAL_MS>PULSE_MS,"Der skal være pause mellem låsepulser");
 }
 namespace Light {
-// GPIO17 er kun et 3,3 V-styresignal til MOSFET'en. Lyskæden forsynes med 4,5 V.
-constexpr bool HARDWARE_ENABLED=true;
+    // GPIO17 styrer lyskædens relæmodul.
+    constexpr bool HARDWARE_ENABLED = true;
+    constexpr bool ACTIVE_LOW = false;
 }
 namespace Led {
 // 8-bit PWM: 0=slukket, 255=fuld duty cycle. Modstandene skal stadig sidde i serie.
