@@ -48,6 +48,13 @@ test("admin indsamler et simuleret kamera-datasæt og henter en ZIP uden session
       await page.getByLabel("AI-klasse").fill("usb_stik");
     } else await item.selectOption(label);
     await button("Start session").click();
+    if (label === "tom" && iteration === 0) {
+      await button("Tag træningsfoto").click();
+      await expect.poll(async () => (await request.get(pi, { headers: piAuth })).status()).toBe(200);
+      const busyJob = await (await request.get(pi, { headers: piAuth })).json() as { id: string };
+      expect((await request.post(`${pi}?id=${busyJob.id}`, { headers: piAuth, data: { error: "busy" } })).status()).toBe(204);
+      await expect(page.getByText("Kameraet er optaget af afleveringskontrol. Prøv igen om lidt.")).toBeVisible();
+    }
     await button("Tag træningsfoto").click();
     const first = await simulatePhoto();
     const privateImage = await adminContext.request.get(`${admin}?photo=${first}`);
