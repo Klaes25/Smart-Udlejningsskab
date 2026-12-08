@@ -9,7 +9,7 @@ const metric = (value: typeof temperature) => z.object({ value, label: z.string(
 export const monitoringResponse = z.array(z.object({
   id: z.uuid(), name: z.string(), description: z.string(), status: z.enum(["unknown", "in_service", "out_of_service"]),
   lastContact: z.iso.datetime().nullable(), lastObservation: z.iso.datetime().nullable(),
-  hardware: z.object({ door: status, lock: status, esp32: status, pi: status }),
+  hardware: z.object({ door: status, lock: status, lockControl: status, esp32: status, pi: status }),
   climate: z.object({
     at: z.iso.datetime(), stale: z.boolean(), temperature: metric(temperature), humidity: metric(humidity),
   }).nullable(),
