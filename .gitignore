@@ -257,3 +257,8 @@ id_dsa
 # Playwright
 apps/web/test-results/
 apps/web/playwright-report/
+
+# Lokale AI-træningsdata, eksport og kandidatmodeller
+dataset/
+models-kandidat/
+udlaansskab-dataset*.zip

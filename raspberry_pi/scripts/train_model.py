@@ -17,6 +17,7 @@ def main():
     parser.add_argument("--epochs", type=int, default=8)
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--no-pretrained", action="store_true", help="Undgå vægtdownload (træning fra bunden)")
+    parser.add_argument("--check-dataset", action="store_true", help="Indlæs og kontrollér alle splits uden træning")
     args = parser.parse_args()
     try:
         import tensorflow as tf
@@ -44,6 +45,20 @@ def main():
         raise SystemExit(f"Klassenavne er forskellige mellem train ({classes}) og val ({val.class_names})")
     if len(classes) < 2:
         raise SystemExit("Opret mindst to klasser, og gerne 'tom' som separat klasse")
+    test_path = args.dataset / "test"
+    test = None
+    if test_path.is_dir() and any(p.is_dir() for p in test_path.iterdir()):
+        test = load("test", False)
+        if test.class_names != classes:
+            raise SystemExit("Test-klasser skal være identiske med train-klasser")
+    if args.check_dataset:
+        for split, data in [("train", train), ("val", val), ("test", test)]:
+            if data is not None:
+                count = sum(int(xs.shape[0]) for xs, _ in data)
+                if count < 1:
+                    raise SystemExit(f"Ingen billeder i split: {split}")
+                print(f"{split}: {count} billeder, klasser: {', '.join(classes)}")
+        return
     # Data skal være 0..255, som de også er ved inference. Normalisering i modellen.
     autotune = tf.data.AUTOTUNE
     train = train.prefetch(autotune)
@@ -85,11 +100,7 @@ def main():
     )
     print(f"Færdig: {args.out / 'udlaan_model.tflite'}")
 
-    test_path = args.dataset / "test"
-    if test_path.is_dir() and any(p.is_dir() for p in test_path.iterdir()):
-        test = load("test", False)
-        if test.class_names != classes:
-            raise SystemExit("Test-klasser skal være identiske med train-klasser")
+    if test is not None:
         true_labels = []
         predicted_labels = []
         for xs, ys in test:

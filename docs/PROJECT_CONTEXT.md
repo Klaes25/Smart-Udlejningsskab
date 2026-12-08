@@ -205,3 +205,7 @@ Den fysiske ESP32, Pi-kameraet og låsen afventer acceptprøven efter review.
 - Implementér autoriseret, transaktionel udlåns- og returneringslogik. Lås udstyrsrækken, før et lån oprettes, og aftal tilladte statusovergange.
 - Afklar HTTPS-ingress, databaseversioner, image-scanning, pålidelig rate limiting og enhedsidentiteter før drift. Ingen offentlig endpoint er blevet publiceret i denne iteration.
 - Fastlæg datamaster og synkronisering mellem central database og lokal SQLite. Afprøv enhedstelemetri og fysisk sikker adfærd ved strøm- og netværkstab, før låsestyring tilføjes.
+
+## Træningsbilleder fra skabets kamera
+
+[AI-træning](AI_TRAINING.md) er et særskilt administratorflow. Stillbilleder eksporteres i sessionsopdelte datasæt. Modellen trænes kun på en laptop.

@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { boolean, check, index, jsonb, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid, varchar } from "drizzle-orm/pg-core";
+import { boolean, check, customType, foreignKey, index, jsonb, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid, varchar } from "drizzle-orm/pg-core";
 
 const instant = (name: string) => timestamp(name, { withTimezone: true });
 export const roles = pgEnum("user_role", ["borrower", "admin"]);
@@ -268,4 +268,42 @@ export const cabinetCapture = pgTable("cabinet_captures", {
   frame: varchar({ length: 36 }).notNull(),
 }, (t) => [
   check("cabinet_capture_outcome", sql`${t.outcome} in ('accepted', 'wrong_item', 'uncertain', 'error')`),
+]);
+
+const jpegBytes = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => "bytea" });
+
+export const trainingSession = pgTable("training_sessions", {
+  id: uuid().primaryKey().defaultRandom(),
+  cabinetId: uuid("cabinet_id").notNull().references(() => cabinet.id),
+  label: varchar({ length: 64 }).notNull(),
+  createdBy: uuid("created_by").notNull().references(() => user.id),
+  createdAt: instant("created_at").notNull().defaultNow(),
+  completedAt: instant("completed_at"),
+}, (t) => [
+  check("training_session_label", sql`${t.label} ~ '^[a-z0-9][a-z0-9_-]{0,63}$'`),
+  unique("training_session_scope").on(t.id, t.cabinetId),
+  index("training_session_cabinet").on(t.cabinetId, t.createdAt),
+]);
+
+export const trainingPhoto = pgTable("training_photos", {
+  id: uuid().primaryKey(),
+  sessionId: uuid("session_id").notNull(),
+  cabinetId: uuid("cabinet_id").notNull().references(() => cabinet.id),
+  status: varchar({ length: 12 }).$type<"pending" | "ready" | "saved" | "failed" | "discarded">().notNull(),
+  requestedAt: instant("requested_at").notNull().defaultNow(),
+  expiresAt: instant("expires_at").notNull(),
+  capturedAt: instant("captured_at"),
+  failure: varchar({ length: 20 }).$type<"busy" | "camera" | "storage" | "timeout" | "invalid">(),
+  uploadHash: varchar("upload_hash", { length: 64 }),
+  jpeg: jpegBytes(),
+}, (t) => [
+  foreignKey({ name: "training_photo_scope", columns: [t.sessionId, t.cabinetId],
+    foreignColumns: [trainingSession.id, trainingSession.cabinetId] }).onDelete("cascade"),
+  index("training_photo_session").on(t.sessionId, t.requestedAt),
+  uniqueIndex("training_photo_active").on(t.cabinetId).where(sql`${t.status} in ('pending', 'ready')`),
+  check("training_photo_chronology", sql`${t.expiresAt} > ${t.requestedAt}
+    and ((${t.status} in ('ready', 'saved')) = (${t.capturedAt} is not null))`),
+  check("training_photo_status", sql`${t.status} in ('pending', 'ready', 'saved', 'failed', 'discarded')`),
+  check("training_photo_bytes", sql`(${t.status} in ('ready', 'saved')) = (${t.jpeg} is not null)
+    and (${t.jpeg} is null or octet_length(${t.jpeg}) between 1 and 1048576)`),
 ]);
