@@ -107,7 +107,51 @@ Udviklingsmaskine (Fedora, Mosquitto 2.1.2, OpenSSL 4.0.3) med `--rod`-testopsæ
 
 Ikke testet endnu: installation med sudo på Pi, kameratjenesten med login, ESP32 med TLS og firewall-reglen.
 
+## Skabets net lige nu: telefonens hotspot og mDNS
+
+Siden 5. december 2026 er ESP32'en og Pi'en på samme hotspot fra en Android-telefon. ESP32'en finder Pi'en via mDNS som `udlaansskab-pi.local`, fordi hotspottet tildeler skiftende adresser. Pi'ens eget access point i næste afsnit er ikke sat op og står som videre arbejde.
+
+```text
+ESP32 --Wi-Fi--> telefonens hotspot <--Wi-Fi-- Pi'en (wlan0, mDNS: udlaansskab-pi.local)
+                 telefonens hotspot --mobilnet--> Azure
+```
+
+| `Secrets.h` | Værdi |
+| --- | --- |
+| `WIFI_SSID`, `WIFI_PASSWORD` | Hotspottets navn og password |
+| `MQTT_HOST` | `udlaansskab-pi.local` |
+| `MQTT_PORT` | `8883` |
+| `MQTT_USERNAME`, `MQTT_PASSWORD` | Fra `/etc/udlaansskab/esp32-skab1.txt` |
+| `MQTT_CA_CERT` | Indholdet af `/etc/mosquitto/certs/ca.crt` |
+
+Servercertifikatet dækker `udlaansskab-pi.local`, `udlaansskab-pi` og `10.0.0.1`, så TLS-kontrollen virker med mDNS-navnet. `avahi-daemon` skal køre på Pi'en:
+
+```bash
+systemctl is-active avahi-daemon   # active
+ping -c 3 udlaansskab-pi.local     # fra en anden enhed på hotspottet
+```
+
+Android skifter hotspottets adresseområde, fx fra `10.141.51.0/24` til `10.35.185.0/24`. Derfor tillader firewallen MQTT og NTP fra hele `wlan0` i stedet for et fast net:
+
+```bash
+sudo ufw allow in on wlan0 to any port 8883 proto tcp comment 'MQTT TLS fra skabets Wi-Fi (hotspot)'
+sudo ufw allow in on wlan0 to any port 123 proto udp comment 'NTP fra skabets Wi-Fi (hotspot)'
+```
+
+Med en fast adresseregel afviste ufw ESP32'en efter et skift. ESP32'en genstartede så igen og igen uden at nå MQTT. `sudo journalctl -k | grep "UFW BLOCK.*DPT=8883"` viser, om ufw blokerer den.
+
+Begrænsninger:
+
+- Alle enheder på hotspottet kan nå MQTT-porten og NTP på Pi'en. MQTT kræver stadig TLS, eget login og topic-ACL. SSH er åben fra alle net.
+- ESP32'en har internetadgang gennem hotspottet, hvilket access point-designet undgår.
+- Forbindelsen afhænger af telefonen. Tailscale går gennem et relæ og falder ud, når hotspottet forsvinder.
+- Skolens net er ikke afprøvet. Zealand-DAT blokerer Tailscale, og Zealand kræver personligt login (802.1X).
+
+Afprøvet 8. december 2026 på projektets Pi 3: ESP32'en forbandt med TLS fra hotspottet efter ændringen af firewallen og meldte `online:true` og `simulated:false`.
+
 ## Skabets net: Pi'en som access point
+
+**Status:** Ikke i brug. Det er planlagt som videre arbejde. Skabet bruger i dag telefonens hotspot, se [forrige afsnit](#skabets-net-lige-nu-telefonens-hotspot-og-mdns).
 
 Pi'en laver sit eget Wi-Fi til ESP32'en med den faste adresse `10.0.0.1` og får internet fra en Android-telefon via USB-tethering. ESP32'en bruger derfor altid `MQTT_HOST = "10.0.0.1"`, og certifikatet skal kun laves én gang, uanset telefon og mobilnet.
 
