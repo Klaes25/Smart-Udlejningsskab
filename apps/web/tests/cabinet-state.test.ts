@@ -52,6 +52,12 @@ describe("skabets tilstand på dashboardet", () => {
     expect(describeCabinetState({ status, state, "laas/status": lock }, format, at))
       .toMatchObject({ esp32: { label: "Online" }, door: { label: "Åben" }, lock: { label: "Låst" } });
     expect(describeCabinetState({ status, state }, format, at).lock.label).toBe("Ukendt");
+    expect(describeCabinetState({ status, state }, format, at).lockControl.label).toBe("Klar");
+    const notReady = { ...state, data: { ...state.data, lock_ready: false } };
+    expect(describeCabinetState({ status, state: notReady }, format, at).lockControl.label).toBe("Ikke klar");
+    const simulated = { ...state, data: { ...state.data, simulated: true } };
+    expect(describeCabinetState({ status, state: simulated }, format, at).lockControl.label).toBe("Tørtest");
+    expect(describeCabinetState({ status, state }, format, new Date(+at + 121_000)).lockControl.label).toBe("Ukendt");
     const unknown = { ...state, data: { ...state.data, door_known: false } };
     expect(describeCabinetState({ status, state: unknown }, format, at).door.label).toBe("Ukendt");
     const oldBoot = { ...state, data: { ...state.data, boot_id: "b".repeat(32) } };
