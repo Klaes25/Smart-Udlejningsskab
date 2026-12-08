@@ -40,7 +40,13 @@ function linkLabel(label: "Online" | "Offline", detail: string): StateLabel {
 
 const fresh = (reading: Reading, now: Date, timeout: number) => now.getTime() - reading.observedAt.getTime() <= timeout;
 
-export function describeCabinetState(readings: LatestReadings, format: Format, now = new Date()) {
+export function describeCabinetState(readings: LatestReadings, format: Format, now = new Date()): {
+  door: StateLabel;
+  lock: StateLabel;
+  lockControl: StateLabel;
+  esp32: StateLabel;
+  pi: StateLabel;
+} {
   const heartbeat = readings["pi/heartbeat"];
   const pi = heartbeat
     ? linkLabel(fresh(heartbeat, now, piTimeoutMs) ? "Online" : "Offline", `Seneste kontakt ${format(heartbeat.observedAt)}`)
