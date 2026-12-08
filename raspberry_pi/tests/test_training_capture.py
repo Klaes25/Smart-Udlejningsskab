@@ -6,33 +6,42 @@ from uuid import uuid4
 import pytest
 from PIL import Image
 
-from udlaan_ml.training_capture import TrainingCapture, idle_for_training
+from udlaan_ml.training_capture import TrainingCapture
 
 
 def job():
     return str(uuid4()), datetime.now(timezone.utc) + timedelta(seconds=20)
 
 
-def test_idle_requires_fresh_matching_closed_state():
-    state = {"phase": "idle", "boot_id": "boot", "door_known": True, "door_closed": True, "storage_ok": True}
-    assert idle_for_training((state, 10), "boot", 15)
-    assert not idle_for_training((state, 10), "boot", 19)
-    assert not idle_for_training((state, 10), "other", 15)
-    for override in ({"phase": "awaiting_capture"}, {"door_closed": False}, {"session_id": "active"},
-                     {"pending_request_id": "waiting"}):
-        assert not idle_for_training(({**state, **override}, 10), "boot", 15)
-
-
-def test_capture_aborts_if_return_starts(tmp_path):
+def test_queued_verification_takes_priority():
     service = TrainingCapture("https://example.test/api/pi/haendelser", "fake", opener=object())
-    service.jobs.put_nowait(job())
-    photo = tmp_path / "fake.jpg"
-    Image.new("RGB", (64, 48), "red").save(photo)
-    states = iter([True, False])
-    service.capture_if_waiting(None, lambda: next(states), photo)
-    _, headers, payload = service.results.get_nowait()
-    assert headers["Content-Type"] == "application/json"
-    assert payload == b'{"error":"busy"}'
+    capture_id, deadline = job()
+    service.jobs.put_nowait((capture_id, deadline))
+
+    class UnusedCamera:
+        def tag_traeningsbillede(self, path):
+            pytest.fail("Training must not use the camera ahead of queued verification")
+
+    service.capture_if_waiting(UnusedCamera(), lambda: True)
+    assert service.results.get_nowait() == (capture_id, {"Content-Type": "application/json"}, b'{"error":"busy"}')
+
+
+def test_capture_needs_no_cabinet_state_and_keeps_photo_if_verification_arrives():
+    service = TrainingCapture("https://example.test/api/pi/haendelser", "fake", opener=object())
+    capture_id, deadline = job()
+    service.jobs.put_nowait((capture_id, deadline))
+    verification = Event()
+
+    class FakeCamera:
+        def tag_traeningsbillede(self, path):
+            verification.set()
+            Image.new("RGB", (64, 48), "red").save(path)
+
+    service.capture_if_waiting(FakeCamera(), verification.is_set)
+    received, headers, payload = service.results.get_nowait()
+    assert received == capture_id and verification.is_set()
+    assert headers["Content-Type"] == "image/jpeg"
+    assert payload.startswith(b"\\xff\\xd8\\xff")
 
 
 def test_upload_retries_identical_jpeg_without_second_capture():
@@ -65,7 +74,7 @@ def test_upload_retries_identical_jpeg_without_second_capture():
         # Worker only polls; camera is used by the same thread as normal capture.
         assert not captured.is_set()
         for _ in range(50):
-            service.capture_if_waiting(FakeCamera(), lambda: True)
+            service.capture_if_waiting(FakeCamera(), lambda: False)
             if captured.is_set():
                 break
             time.sleep(0.02)
