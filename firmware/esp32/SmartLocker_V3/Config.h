@@ -29,16 +29,16 @@ constexpr uint8_t INPUT_MODE=CLOSED_LEVEL==HIGH?INPUT_PULLDOWN:INPUT_PULLUP;
 namespace Relay {
 // Bevidst bevaret fra V2: begynd med tørtest uden fysisk tilsluttet lås.
 // Sæt true EFTER kontrol af relæets 3,3 V-indgang, HIGH/LOW og tilladt låsepuls.
-constexpr bool HARDWARE_ENABLED=false;
-constexpr bool ACTIVE_LOW=true; // Uverificeret for netop jeres modul; skal måles/testes.
+constexpr bool HARDWARE_ENABLED=true;
+constexpr bool ACTIVE_LOW=false; // Uverificeret for netop jeres modul; skal måles/testes.
 constexpr uint32_t PULSE_MS=300, MIN_INTERVAL_MS=5000;
 static_assert(PULSE_MS>=50 && PULSE_MS<=1000,"Puls skal være 50-1000 ms");
 static_assert(MIN_INTERVAL_MS>PULSE_MS,"Der skal være pause mellem låsepulser");
 }
 namespace Light {
     // GPIO17 styrer lyskædens relæmodul.
-    constexpr bool HARDWARE_ENABLED = true;
-    constexpr bool ACTIVE_LOW = false;
+    constexpr bool HARDWARE_ENABLED=true;
+    constexpr bool ACTIVE_LOW=false;
 }
 namespace Led {
 // 8-bit PWM: 0=slukket, 255=fuld duty cycle. Modstandene skal stadig sidde i serie.
