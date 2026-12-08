@@ -38,7 +38,7 @@ test("dashboardet viser skabets låge og forbindelse fra Pi'ens hændelser", asy
   await send(request, event("arduino/forbindelse", { status: "online" }), event("laage/status", { lukket: true }));
   await expect(part(page, "Låge")).toContainText("Lukket", { timeout: 10_000 });
   await expect(part(page, "ESP32")).toContainText("Online");
-  await expect(part(page, "Låseposition")).toContainText("Ukendt");
+  await expect(part(page, "Låsestyring")).toContainText("Ukendt");
 
   await send(request, event("laage/status", { lukket: false }));
   await expect(part(page, "Låge")).toContainText("Åben", { timeout: 10_000 });

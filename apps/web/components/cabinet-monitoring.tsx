@@ -103,7 +103,7 @@ function CabinetCard({ item, stale }: { item: CabinetMonitor; stale: boolean }) 
   ];
   const parts = [
     { label: "Låge", icon: hardware.door.label === "Åben" ? DoorOpen : DoorClosed, value: hardware.door },
-    { label: "Låseposition", icon: LockKeyhole, value: hardware.lock },
+    { label: "Låsestyring", icon: LockKeyhole, value: stale ? { label: "Ukendt", tone: "amber" as const, detail: "Forældet visning" } : hardware.lockControl },
     { label: "Raspberry Pi", icon: Cpu, value: hardware.pi },
     { label: "ESP32", icon: Radio, value: hardware.esp32 },
   ];
