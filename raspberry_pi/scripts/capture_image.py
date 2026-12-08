@@ -4,7 +4,7 @@ from pathlib import Path
 import argparse
 import time
 
-from udlaan_ml.kamera import BILLEDSTOERRELSE, stil_fokus
+from udlaan_ml.kamera import stil_fokus, stillkonfiguration
 
 
 def main():
@@ -26,8 +26,7 @@ def main():
             raise SystemExit("Picamera2 mangler. Installer via apt på Raspberry Pi OS") from exc
         picam2 = Picamera2()
         try:
-            config = picam2.create_still_configuration(main={"size": BILLEDSTOERRELSE})
-            picam2.configure(config)
+            picam2.configure(stillkonfiguration(picam2))
             picam2.start()
             time.sleep(1.5)  # lad eksponering og hvidbalance falde på plads
             stil_fokus(picam2, args.lens_position)

@@ -3,7 +3,17 @@ from pathlib import Path
 import time
 
 # Samme opløsning til træningsbilleder og drift – ellers passer modellen ikke.
-BILLEDSTOERRELSE = (640, 480)
+# 16:9 som sensoren, så billedet ikke beskæres i siderne.
+BILLEDSTOERRELSE = (640, 360)
+# Camera Module 3 (imx708): 2304x1296 er hele sensoren binnet 2x2. Uden dette
+# vælger Picamera2 1536x864, som kun er et udsnit fra midten (ca. halvt synsfelt).
+SENSORSTOERRELSE = (2304, 1296)
+
+
+def stillkonfiguration(picam2):
+    """Stillbillede i BILLEDSTOERRELSE med hele kameraets synsfelt."""
+    return picam2.create_still_configuration(main={"size": BILLEDSTOERRELSE},
+                                             sensor={"output_size": SENSORSTOERRELSE})
 
 
 def stil_fokus(picam2, lens_position):
@@ -33,9 +43,7 @@ class Kamera:
             raise RuntimeError("Picamera2 mangler (sudo apt install python3-picamera2)") from exc
         self.lens_position = lens_position
         self.picam2 = Picamera2()
-        self.picam2.configure(
-            self.picam2.create_still_configuration(main={"size": BILLEDSTOERRELSE})
-        )
+        self.picam2.configure(stillkonfiguration(self.picam2))
         self.picam2.start()
         time.sleep(1.5)  # lad eksponering og hvidbalance falde på plads
         if lens_position is not None:
