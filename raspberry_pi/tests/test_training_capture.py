@@ -41,7 +41,7 @@ def test_capture_needs_no_cabinet_state_and_keeps_photo_if_verification_arrives(
     received, headers, payload = service.results.get_nowait()
     assert received == capture_id and verification.is_set()
     assert headers["Content-Type"] == "image/jpeg"
-    assert payload.startswith(b"\\xff\\xd8\\xff")
+    assert payload[:3] == bytes((0xFF, 0xD8, 0xFF))
 
 
 def test_upload_retries_identical_jpeg_without_second_capture():
