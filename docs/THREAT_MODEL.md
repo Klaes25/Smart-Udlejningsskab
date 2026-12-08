@@ -76,5 +76,5 @@ Inden hardware tilsluttes, skal gruppen fastlægge ansvar og test for hver kriti
 | --- | --- |
 | Browser, låner eller andet skab prøver at læse, ændre eller uploade billeder | Administration kræver aktiv adminsession, mutationer kontrollerer origin, og Pi-token afgrænser et kortlivet job til det konkrete skab. Billedsvar er private og uden cache. |
 | Fejlfortolket billede eller overforbrug af lager | Kun fuldt dekodet, genkodet JPEG uden metadata accepteres. Byte-, pixel-, request- og lagergrænser gælder. PostgreSQL-backup kan bevare ældre billeder. |
-| Træning forsinker normal adgang | Separat jobkø, laveste prioritet ved kameraadgang, HTTPS uden for kameratråden og frisk ledig tilstand før og efter foto. En allerede igangsat fysisk still-optagelse kan ikke afbrydes og skal tidsmåles på målplatformen. |
+| Træning forsinker normal adgang | Separat jobkø, laveste prioritet ved kameraadgang og HTTPS uden for kameratråden. Administratoren skal holde personer og uvedkommende materiale ude af billedet; træningsfoto kræver ikke lukket låge. En allerede igangsat fysisk still-optagelse kan ikke afbrydes og skal tidsmåles på målplatformen. |
 | Evalueringen får næsten ens billeder fra samme optagelse | Hele optagelsessessioner fordeles samlet, og eksporten har et manifest. Gruppen skal selv gøre sessionerne fysisk uafhængige. |

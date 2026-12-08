@@ -23,16 +23,6 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def idle_for_training(state, boot, now):
-    if not state or not boot:
-        return False
-    data, received = state
-    return (0 <= now - received <= 8 and data.get("boot_id") == boot and data.get("phase") == "idle"
-            and data.get("storage_ok") is True and data.get("door_known") is True
-            and data.get("door_closed") is True and not data.get("session_id")
-            and not data.get("pending_request_id"))
-
-
 class TrainingCapture:
     def __init__(self, base_url, token, ca=None, opener=None):
         parts = urlsplit(base_url)
@@ -123,7 +113,7 @@ class TrainingCapture:
                             current, result = None, None
             self.stop_event.wait(1.7)
 
-    def capture_if_waiting(self, camera, safe, test_image=None):
+    def capture_if_waiting(self, camera, verification_pending, test_image=None):
         """Kaldes kun fra kameraets hovedløkke, efter dens almindelige MQTT-kø."""
         try:
             capture_id, deadline = self.jobs.get_nowait()
@@ -131,7 +121,8 @@ class TrainingCapture:
             return
         if datetime.now(timezone.utc) >= deadline:
             return
-        if not safe():
+        # En MQTT-anmodning kan være ankommet, siden hovedløkken konstaterede tom kø.
+        if verification_pending():
             payload, headers = b'{"error":"busy"}', {"Content-Type": "application/json"}
         else:
             try:
@@ -145,11 +136,8 @@ class TrainingCapture:
                         payload = image.read(MAX_JPEG + 1)
                 if len(payload) > MAX_JPEG or not payload.startswith(b"\xff\xd8\xff"):
                     raise ValueError("Ugyldig kamerafil")
-                if not safe():
-                    payload, headers = b'{"error":"busy"}', {"Content-Type": "application/json"}
-                else:
-                    headers = {"Content-Type": "image/jpeg",
-                               "X-Captured-At": datetime.now(timezone.utc).isoformat()}
+                headers = {"Content-Type": "image/jpeg",
+                           "X-Captured-At": datetime.now(timezone.utc).isoformat()}
             except Exception:
                 log.warning("Træningsfoto kunne ikke optages")
                 payload, headers = b'{"error":"camera"}', {"Content-Type": "application/json"}

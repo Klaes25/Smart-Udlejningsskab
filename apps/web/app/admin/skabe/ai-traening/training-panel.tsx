@@ -12,7 +12,7 @@ type Overview = { sessions: Session[]; photos: Photo[] };
 const date = (value: string) => new Date(value).toLocaleString("da-DK");
 const name = (label: string) => label === "tom" ? "Tomt skab (tom)" : label;
 const warning = {
-  busy: "Skabet er i brug, eller lågen er ikke bekræftet lukket. Prøv igen, når skabet er klar.",
+  busy: "Kameraet er optaget af afleveringskontrol. Prøv igen om lidt.",
   camera: "Kameraet kunne ikke tage et billede. Kontrollér kameratjenesten på Pi’en.",
   storage: "Der er ikke plads til billedet. Slet billeder, I ikke længere skal bruge.",
   timeout: "Optagelsen udløb. Kontrollér Pi-forbindelsen, eller tag billedet igen.",
@@ -146,7 +146,7 @@ function CabinetDataset({ cabinetId }: { cabinetId: string }) {
     {session && <Panel title={`Optagelse · ${name(session.label)}`}>
       <div className="equipment-form form-stack">
         {!session.completedAt && <>
-          <p>Placér varen, fjern hænder fra skabet, og luk lågen. Kameraet tager ét stillbillede, når skabet er ledigt.</p>
+          <p>Placér varen, og hold personer og uvedkommende materiale ude af billedet. Kameraet tager ét stillbillede. Afleveringskontrol har forrang.</p>
           <div className="flex flex-wrap gap-2">
             <button type="button" className="button primary-button" disabled={busy || !!active || !!otherActive}
               onClick={() => void perform(() => capture(session.id))}>Tag træningsfoto</button>

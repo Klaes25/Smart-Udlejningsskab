@@ -30,7 +30,7 @@ from udlaan_ml.anmodning import (
 )
 from udlaan_ml.cabinet_capture import SCOPE, capture, capture_request
 from udlaan_ml.classifier import BilledKlassifikator
-from udlaan_ml.training_capture import TrainingCapture, idle_for_training
+from udlaan_ml.training_capture import TrainingCapture
 from udlaan_ml.workflow import registrer_aflevering
 
 log = logging.getLogger("kamera_service")
@@ -243,8 +243,8 @@ class KameraTjeneste:
             result = {**{key: data[key] for key in SCOPE}, "ok": False}
         self.client.publish(self.topic_skabsresultat, json.dumps(result), qos=0, retain=False)
 
-    def _training_safe(self):
-        return self.koe.empty() and idle_for_training(self._skabstilstand, self._online_boot, time.monotonic())
+    def _verification_pending(self):
+        return not self.koe.empty()
 
     # ---------- Hovedløkke ----------
     def koer(self):
@@ -272,7 +272,7 @@ class KameraTjeneste:
                     topic, payload = self.koe.get(timeout=0.5)
                 except queue.Empty:
                     if self.training:
-                        self.training.capture_if_waiting(self.kamera, self._training_safe, self.args.test_billede)
+                        self.training.capture_if_waiting(self.kamera, self._verification_pending, self.args.test_billede)
                     continue
                 if topic == self.topic_skabsanmodning:
                     self._behandl_skab(payload)
