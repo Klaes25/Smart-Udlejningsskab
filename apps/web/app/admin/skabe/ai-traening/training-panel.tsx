@@ -100,13 +100,13 @@ function CabinetDataset({ cabinetId }: { cabinetId: string }) {
     await post({ action: "capture", sessionId, photoId: retryId.current.id });
     retryId.current = null;
   }
-  async function download() {
-    const response = await fetch(`${endpoint}?cabinet=${cabinetId}&export=1`, { cache: "no-store" });
+  async function download(mode: "1" | "raw") {
+    const response = await fetch(`${endpoint}?cabinet=${cabinetId}&export=${mode}`, { cache: "no-store" });
     if (!response.ok) await readJson(response);
     const url = URL.createObjectURL(await response.blob());
     const link = document.createElement("a");
     link.href = url;
-    link.download = "udlaansskab-dataset.zip";
+    link.download = mode === "raw" ? "udlaansskab-billeder.zip" : "udlaansskab-dataset.zip";
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
@@ -187,9 +187,12 @@ function CabinetDataset({ cabinetId }: { cabinetId: string }) {
     <Panel title="Datasæt">
       <div className="equipment-form form-stack">
         <ul>{counters.map((c) => <li key={c.label}>{name(c.label)}: {c.count} gemte billeder · {c.completed} afsluttede sessioner med billeder</li>)}</ul>
-        <p>Eksport kræver tomt skab og mindst én varetype, hver med mindst tre afsluttede sessioner med billeder.
+        <button type="button" className="button outline-button" disabled={busy || !saved.length}
+          onClick={() => void perform(() => download("raw"))}>Hent gemte billeder som ZIP</button>
+        <p>Billed-ZIP’en indeholder også gemte billeder fra åbne sessioner, uden opdeling i træning, validering og test.</p>
+        <p>Et opdelt datasæt kræver tomt skab og mindst én varetype, hver med mindst tre afsluttede sessioner med billeder.
           Afsluttede sessioner fordeles samlet mellem træning, validering og test.</p>
-        <button type="button" className="button primary-button" disabled={busy || !canExport} onClick={() => void perform(download)}>Hent datasæt som ZIP</button>
+        <button type="button" className="button primary-button" disabled={busy || !canExport} onClick={() => void perform(() => download("1"))}>Hent datasæt som ZIP</button>
       </div>
     </Panel>
   </>;
