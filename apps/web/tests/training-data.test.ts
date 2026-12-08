@@ -43,6 +43,20 @@ describe("datasæt til TensorFlow", () => {
     }
   });
 
+  it("eksporterer en enkelt opsamling uden at fremstille et opdelt datasæt", async () => {
+    const row = { id: randomUUID(), sessionId: randomUUID(), label: "keypad", jpeg: await fixture(), capturedAt: null };
+    const cabinetId = randomUUID();
+    const files = unzipSync(exportDataset(cabinetId, [row], "raw"));
+    const path = `billeder/keypad/${row.sessionId}/${row.id}.jpg`;
+    expect(Object.keys(files).sort()).toEqual([path, "manifest.json"]);
+    expect(Buffer.from(files[path])).toEqual(row.jpeg);
+    expect(JSON.parse(strFromU8(files["manifest.json"]))).toMatchObject({
+      mode: "raw", cabinetId, images: [{ file: path, sessionId: row.sessionId, label: "keypad" }],
+    });
+    expect(() => exportDataset(cabinetId, [], "raw")).toThrow("Gem mindst ét billede");
+    expect(() => exportDataset(cabinetId, [{ ...row, label: "../escape" }], "raw")).toThrow();
+  });
+
   it("afviser datasæt, der ikke har nok uafhængige sessioner til hver klasse", () => {
     expect(() => splitSessions([{ id: randomUUID(), label: "tom" }])).toThrow("mindst én varetype");
     expect(() => splitSessions(["tom", "usb_stik"].map((label) => ({ id: randomUUID(), label })))).toThrow("mindst tre sessioner");
