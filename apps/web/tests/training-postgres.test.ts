@@ -52,7 +52,7 @@ describe.skipIf(!ownerUrl || !appUrl)("træningsflow mod isoleret PostgreSQL", (
     await run({ action: "removeSession", sessionId });
   });
 
-  it("afviser udløbne optagelser og pauser for et aktivt udlån", async () => {
+  it("afviser udløbne jobs, men accepterer optagelse og upload med en åben adgangssession", async () => {
     const sessionId = (await run({ action: "start", cabinetId: id, label: "usb_stik" })).id;
     const expired = randomUUID();
     await run({ action: "capture", sessionId, photoId: expired });
@@ -60,12 +60,12 @@ describe.skipIf(!ownerUrl || !appUrl)("træningsflow mod isoleret PostgreSQL", (
     await expect(nextTrainingJob(app!.db, id, later)).resolves.toBeUndefined();
     await expect(receiveTrainingPhoto(app!.db, id, expired, { error: "camera" }, later)).rejects.toBeInstanceOf(TrainingConflict);
     const active = randomUUID();
-    await run({ action: "capture", sessionId, photoId: active }, later);
     const [item] = await owner!.db.insert(equipment).values({ name: "Test", category: "Sæt" }).returning();
     await owner!.db.insert(cabinetAccess).values({ id: "a".repeat(32), cabinetId: id, equipmentId: item.id,
       userId: borrower, requestId: "b".repeat(32), bootId: "c".repeat(32), action: "loan", status: "open", digest: "d".repeat(64) });
-    await expect(nextTrainingJob(app!.db, id, later)).resolves.toBeUndefined();
-    await expect(receiveTrainingPhoto(app!.db, id, active, { bytes: await jpeg(), capturedAt: later }, later)).resolves.toBe("busy");
-    await expect(getTrainingImage(app!.db, active, later)).resolves.toBeUndefined();
+    await run({ action: "capture", sessionId, photoId: active }, later);
+    await expect(nextTrainingJob(app!.db, id, later)).resolves.toMatchObject({ id: active });
+    await expect(receiveTrainingPhoto(app!.db, id, active, { bytes: await jpeg(), capturedAt: later }, later)).resolves.toBe("ready");
+    await expect(getTrainingImage(app!.db, active, later)).resolves.toBeInstanceOf(Buffer);
   });
 });
