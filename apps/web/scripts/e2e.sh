@@ -46,6 +46,7 @@ E2E_RFID_TOKEN=$(DATABASE_URL="$owner_url" node --disable-warning=ExperimentalWa
 RFID_UID_SECRET=$(openssl rand -hex 32)
 export E2E_RFID_TOKEN RFID_UID_SECRET
 export RFID_TEST_MODE="${RFID_TEST_MODE:-true}"
+export CABINET_TRAINING=1
 
 npx next build >/dev/null
 

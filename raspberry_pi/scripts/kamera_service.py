@@ -30,6 +30,7 @@ from udlaan_ml.anmodning import (
 )
 from udlaan_ml.cabinet_capture import SCOPE, capture, capture_request
 from udlaan_ml.classifier import BilledKlassifikator
+from udlaan_ml.training_capture import TrainingCapture, idle_for_training
 from udlaan_ml.workflow import registrer_aflevering
 
 log = logging.getLogger("kamera_service")
@@ -74,6 +75,12 @@ class KameraTjeneste:
         # QoS 1 kan levere samme besked to gange. Gentagne id'er får det gemte svar igen,
         # så samme aflevering ikke registreres to gange i databasen.
         self.tidligere_svar: OrderedDict[str, dict] = OrderedDict()
+        # En fejl i den valgfrie træningskonfiguration må ikke stoppe afleveringskontrol.
+        try:
+            self.training = TrainingCapture.from_env()
+        except (OSError, ValueError):
+            log.warning("AI-træning er ikke startet: kontrollér central HTTPS-konfiguration")
+            self.training = None
         self.stopper = False
         self.client = self._lav_mqtt_klient()
 
@@ -236,6 +243,9 @@ class KameraTjeneste:
             result = {**{key: data[key] for key in SCOPE}, "ok": False}
         self.client.publish(self.topic_skabsresultat, json.dumps(result), qos=0, retain=False)
 
+    def _training_safe(self):
+        return self.koe.empty() and idle_for_training(self._skabstilstand, self._online_boot, time.monotonic())
+
     # ---------- Hovedløkke ----------
     def koer(self):
         stop = False
@@ -249,6 +259,8 @@ class KameraTjeneste:
         self.client.connect_async(self.args.host, self.args.port, keepalive=30)
         self.client.loop_start()  # MQTT kører i baggrundstråd og genforbinder selv
         log.info("Lytter på %s (stop med Ctrl+C)", self.topic_anmodning)
+        if self.training:
+            self.training.start()
         try:
             last_ready = 0.0
             while not stop:
@@ -259,6 +271,8 @@ class KameraTjeneste:
                 try:
                     topic, payload = self.koe.get(timeout=0.5)
                 except queue.Empty:
+                    if self.training:
+                        self.training.capture_if_waiting(self.kamera, self._training_safe, self.args.test_billede)
                     continue
                 if topic == self.topic_skabsanmodning:
                     self._behandl_skab(payload)
@@ -267,6 +281,8 @@ class KameraTjeneste:
         finally:
             log.info("Stopper …")
             self.stopper = True
+            if self.training:
+                self.training.stop()
             # Pæn nedlukning: meld selv 'offline' (Last Will bruges kun ved nedbrud).
             self.client.publish(self.topic_forbindelse, "offline", qos=1, retain=True).wait_for_publish(timeout=2)
             self.client.loop_stop()

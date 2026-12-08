@@ -49,6 +49,11 @@ class Kamera:
         self.picam2.capture_file(str(sti))
         return sti
 
+    def tag_traeningsbillede(self, sti: Path) -> None:
+        # Brug det eksisterende fokus og den eksisterende stream. Ingen
+        # fokuseringscyklus må blokere en samtidig afleveringsanmodning.
+        self.picam2.capture_file(str(sti))
+
     def luk(self):
         self.picam2.stop()
         self.picam2.close()

@@ -69,3 +69,12 @@ Inden hardware tilsluttes, skal gruppen fastlægge ansvar og test for hver kriti
 | Uklart billede, åben låge eller defekt sensor | Kamera og ESP32 bruger det aktuelle billed-ID og lågemåling. Central API registrerer først udlånet efter gyldig bekræftelse. Manuelt konstateret fysisk beholdning kan afstemmes af en administrator. |
 | Unødig adgang til bruger eller billeder | Azure gemmer ingen rå UID eller billeder i journalen. Billedfiler bliver på Pi. MQTT/SQLite på enhedsnettet behandler UID og kræver afgrænset lokal adgang. |
 | Fejlbetjening under recovery | Administrator ser live tilstand og journal, attesterer fysisk kontrol, og får en auditeret kommando afgrænset til det aktuelle skab og gendannelsesforsøg. |
+
+## Træningsbilleder
+
+| Scenarie | Kontrol og grænse |
+| --- | --- |
+| Browser, låner eller andet skab prøver at læse, ændre eller uploade billeder | Administration kræver aktiv adminsession, mutationer kontrollerer origin, og Pi-token afgrænser et kortlivet job til det konkrete skab. Billedsvar er private og uden cache. |
+| Fejlfortolket billede eller overforbrug af lager | Kun fuldt dekodet, genkodet JPEG uden metadata accepteres. Byte-, pixel-, request- og lagergrænser gælder. PostgreSQL-backup kan bevare ældre billeder. |
+| Træning forsinker normal adgang | Separat jobkø, laveste prioritet ved kameraadgang, HTTPS uden for kameratråden og frisk ledig tilstand før og efter foto. En allerede igangsat fysisk still-optagelse kan ikke afbrydes og skal tidsmåles på målplatformen. |
+| Evalueringen får næsten ens billeder fra samme optagelse | Hele optagelsessessioner fordeles samlet, og eksporten har et manifest. Gruppen skal selv gøre sessionerne fysisk uafhængige. |

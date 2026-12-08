@@ -5,6 +5,7 @@ import { PageHeading, Panel } from "../../components/ui";
 import { CabinetMonitoring } from "../../components/cabinet-monitoring";
 import { monitorCabinets } from "../../lib/cabinet-monitoring";
 import { dashboardMetrics, listEvents, listLoans, readData } from "../../lib/data";
+import { trainingEnabled } from "../../lib/training";
 import { adminForPage } from "../../lib/session";
 
 export const metadata = { title: "Overblik" };
@@ -27,7 +28,7 @@ export default async function AdminPage() {
         <span className="metric-icon"><Icon size={20} aria-hidden="true" /></span></div>
         <dd>{value.toLocaleString("da-DK")}</dd><p>{note}</p>
       </div>)}</dl>
-    <Panel title="Skabe"><CabinetMonitoring initial={cabinets} /></Panel>
+    <Panel title="Skabe" action={trainingEnabled() && <Link className="text-link" href="/admin/skabe/ai-traening">AI-træning</Link>}><CabinetMonitoring initial={cabinets} /></Panel>
     <Panel title="Seneste udlån" action={<Link className="text-link" href="/admin/udlaan">Se udlån</Link>}><LoanTable items={loans} /></Panel>
     <Panel title="Seneste hændelser" action={<Link className="text-link" href="/admin/haendelser">Se hændelseslog</Link>}><EventList items={events} /></Panel>
   </>;

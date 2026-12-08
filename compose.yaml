@@ -37,6 +37,7 @@ services:
       ANDROID_CERT_SHA256: ${ANDROID_CERT_SHA256:-}
       RFID_UID_SECRET: ${RFID_UID_SECRET:-}
       RFID_TEST_MODE: ${RFID_TEST_MODE:-false}
+      CABINET_TRAINING: ${CABINET_TRAINING:-0}
     depends_on:
       db:
         condition: service_healthy
