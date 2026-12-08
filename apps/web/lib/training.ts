@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, ne, sql } from "drizzle-orm";
 import type { z } from "zod";
 import type { Database } from "../db/client";
-import { cabinet, cabinetAccess, trainingPhoto, trainingSession } from "../db/schema";
+import { cabinet, trainingPhoto, trainingSession } from "../db/schema";
 import { datasetLimit, normalizeJpeg, sha, type adminTrainingAction } from "./training-data";
 
 const captureMs = 30_000;
@@ -27,12 +27,6 @@ async function sweep(tx: Transaction, now: Date) {
     .where(and(inArray(trainingPhoto.status, ["pending", "ready"]), lt(trainingPhoto.expiresAt, now)));
   await tx.delete(trainingPhoto).where(and(inArray(trainingPhoto.status, ["discarded", "failed"]),
     lt(trainingPhoto.requestedAt, new Date(now.getTime() - retentionMs))));
-}
-
-async function openOperations(db: Transaction, cabinetId: string) {
-  const [open] = await db.select({ id: cabinetAccess.id }).from(cabinetAccess)
-    .where(and(eq(cabinetAccess.cabinetId, cabinetId), eq(cabinetAccess.status, "open"))).limit(1);
-  return !!open;
 }
 
 export async function listTrainingCabinets(db: Database) {
@@ -100,7 +94,6 @@ export async function changeTraining(db: Database, actor: string, input: z.infer
       .where(eq(trainingPhoto.id, input.photoId));
     if (existing?.sessionId === session.id) return { id: existing.id };
     if (existing || session.completedAt) throw new TrainingConflict("Sessionen er afsluttet, eller optagelsen er allerede brugt.");
-    if (await openOperations(tx, session.cabinetId)) throw new TrainingConflict("Skabet er i brug til udlån eller aflevering.");
     if (await tx.$count(trainingPhoto) >= maxRecords) throw new TrainingConflict("Der er ikke plads til flere optagelser.");
     const [inProgress] = await tx.select({ id: trainingPhoto.id }).from(trainingPhoto).where(and(
       eq(trainingPhoto.cabinetId, session.cabinetId), inArray(trainingPhoto.status, ["pending", "ready"]))).limit(1);
@@ -113,8 +106,7 @@ export async function changeTraining(db: Database, actor: string, input: z.infer
 
 export async function nextTrainingJob(db: Database, cabinetId: string, now = new Date()) {
   const [job] = await db.select({ id: trainingPhoto.id, expiresAt: trainingPhoto.expiresAt }).from(trainingPhoto)
-    .where(and(eq(trainingPhoto.cabinetId, cabinetId), eq(trainingPhoto.status, "pending"), gt(trainingPhoto.expiresAt, now),
-      sql`not exists (select 1 from ${cabinetAccess} where ${cabinetAccess.cabinetId} = ${cabinetId} and ${cabinetAccess.status} = 'open')`))
+    .where(and(eq(trainingPhoto.cabinetId, cabinetId), eq(trainingPhoto.status, "pending"), gt(trainingPhoto.expiresAt, now)))
     .limit(1);
   return job;
 }
@@ -141,7 +133,6 @@ export async function receiveTrainingPhoto(db: Database, cabinetId: string, id: 
     if (current.status === "failed" && "error" in input && current.failure === input.error) return "duplicate";
     const now = at ?? new Date();
     if (current.status !== "pending" || current.expiresAt <= now) throw new TrainingConflict("Optagelsen er ikke længere aktiv.");
-    if (await openOperations(tx, cabinetId)) failure = "busy";
     await sweep(tx, now);
     if ("capturedAt" in input && (input.capturedAt.getTime() < current.requestedAt.getTime() - 5000 ||
         input.capturedAt.getTime() > now.getTime() + 5000)) failure = "invalid";
