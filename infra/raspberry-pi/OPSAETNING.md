@@ -51,6 +51,8 @@ Stien til repositoriet skrives ind i systemd-tjenesterne i trin 7. Flyt det ikke
 
 ## 3. Skabsnet og internet
 
+**Nuværende opsætning:** ESP32 og Pi er på samme telefonhotspot, og ESP32'en finder Pi'en som `udlaansskab-pi.local`. Følg [Skabets net lige nu](README.md#skabets-net-lige-nu-telefonens-hotspot-og-mdns) i stedet for access point-trinene nedenfor. Access point-designet står som videre arbejde.
+
 Følg [Skabets net: Pi'en som access point](README.md#skabets-net-pien-som-access-point), trin 1–4: access point med `10.0.0.1`, USB-tethering fra Android, firewall og NTP. NTP-trinnet sørger også for, at Pi'en giver tiden videre, når internettet er væk.
 
 Slå SSH til i firewallen, **før** ufw aktiveres, ellers lukker du dig selv ude:
@@ -171,7 +173,7 @@ Genstart til sidst Pi'en, slå USB-tetheringen til, og kontrollér, at alt ovenf
 
 ## 9. Til den firmwareansvarlige
 
-Udlevér værdierne fra [trin 6 i skabsnet-afsnittet](README.md#6-værdier-til-esp32ens-secretsh): Wi-Fi-navn og -password, `MQTT_HOST = "10.0.0.1"`, port 8883, `ca.crt` og indholdet af `/etc/udlaansskab/esp32-skab1.txt`. Passwords gives direkte, aldrig i chat eller Git. `ca.crt` er offentligt.
+Med telefonens hotspot bruges værdierne i [Skabets net lige nu](README.md#skabets-net-lige-nu-telefonens-hotspot-og-mdns). Med access point: udlevér værdierne fra [trin 6 i skabsnet-afsnittet](README.md#6-værdier-til-esp32ens-secretsh): Wi-Fi-navn og -password, `MQTT_HOST = "10.0.0.1"`, port 8883, `ca.crt` og indholdet af `/etc/udlaansskab/esp32-skab1.txt`. Passwords gives direkte, aldrig i chat eller Git. `ca.crt` er offentligt.
 
 Firmwaren og Pi'en skal også bruge de samme topics. Se [docs/MQTT.md](../../docs/MQTT.md).
 

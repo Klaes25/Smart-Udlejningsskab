@@ -30,6 +30,8 @@ Fastlæg formål, adgang, opbevaring og sletning for persondata og backups med s
 
 Brug HTTPS eksternt og godkendt, krypteret kommunikation mellem Azure og Pi med verificerbare tjenesteidentiteter. Hold skoleklienter, administration og skabets enheder i adskilte tillidszoner. Planlæg en afgrænset Azure–Pi-forbindelse med mindst mulig indgående eksponering. Begræns MQTT til enhedsnettet, med individuelle klientidentiteter og topic-ACL'er.
 
+Status 8. december 2026: Enhedsnettet er en telefons hotspot, som Pi og ESP32 deler. Pi'ens firewall tillader MQTT over TLS og NTP fra alle enheder på `wlan0`, fordi hotspottets adresser skifter. Andre enheder på hotspottet er derfor ikke adskilt fra skabets enheder. Beskyttelsen er TLS, eget MQTT-login pr. klient og topic-ACL. Et fast skabsnet med Pi'en som access point er videre arbejde. [Skabets net lige nu](../infra/raspberry-pi/README.md#skabets-net-lige-nu-telefonens-hotspot-og-mdns)
+
 Tilfør secrets ved kørsel gennem en godkendt secret-tjeneste eller beskyttet konfiguration. Hold dem ude af Git, browserpakker og containerlag. Planlæg rotation, tilbagekaldelse og adgang pr. miljø og pr. enhed. Patch Pi, begræns SSH og tjenestebrugere, og planlæg afprøvet backup og gendannelse. Vurder verificerede firmwareopdateringer, sikker opstart og beskyttelse af ESP32-nøglemateriale i hardwarevalget.
 
 Ved den første telemetriprøve skal modtageren kontrollere, at afsenderen må rapportere for det angivne skab. Bevar måletiden ved videresendelse og vis, når en observation er forældet. Hold brugeroplysninger og sessionscookies ude af MQTT-beskeder. [Fælles prøve](PROJECT_CONTEXT.md#første-fælles-prøve)
