@@ -2,7 +2,7 @@ import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, ne, sql } from 
 import type { z } from "zod";
 import type { Database } from "../db/client";
 import { cabinet, trainingPhoto, trainingSession } from "../db/schema";
-import { datasetLimit, normalizeJpeg, sha, type adminTrainingAction } from "./training-data";
+import { datasetLimit, normalizeJpeg, sha, type adminTrainingAction, type ExportMode } from "./training-data";
 
 const captureMs = 30_000;
 const previewMs = 60 * 60_000;
@@ -156,10 +156,10 @@ export async function getTrainingImage(db: Database, id: string, now = new Date(
   return row?.jpeg;
 }
 
-export function datasetRows(db: Database, cabinetId: string) {
+export function datasetRows(db: Database, cabinetId: string, mode: ExportMode = "split") {
   return db.select({ id: trainingPhoto.id, sessionId: trainingPhoto.sessionId, label: trainingSession.label,
     capturedAt: trainingPhoto.capturedAt, jpeg: trainingPhoto.jpeg }).from(trainingPhoto)
     .innerJoin(trainingSession, eq(trainingPhoto.sessionId, trainingSession.id))
     .where(and(eq(trainingSession.cabinetId, cabinetId), eq(trainingPhoto.cabinetId, cabinetId),
-      eq(trainingPhoto.status, "saved"), isNotNull(trainingSession.completedAt), isNull(trainingPhoto.failure)));
+      eq(trainingPhoto.status, "saved"), mode === "split" ? isNotNull(trainingSession.completedAt) : undefined, isNull(trainingPhoto.failure)));
 }
