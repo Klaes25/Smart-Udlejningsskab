@@ -29,6 +29,7 @@ test("admin indsamler et simuleret kamera-datasæt og henter en ZIP uden session
   }
 
   expect((await request.get(admin)).status()).toBe(403);
+  expect((await request.get(`${admin}?cabinet=${randomUUID()}&export=raw`)).status()).toBe(403);
   expect((await request.get(pi)).status()).toBe(401);
   expect((await request.get(pi, { headers: { Authorization: `Bearer ${process.env.E2E_RFID_TOKEN}` } })).status()).toBe(401);
 
@@ -40,6 +41,7 @@ test("admin indsamler et simuleret kamera-datasæt og henter en ZIP uden session
   });
   expect(forbidden.status()).toBe(403);
   await expect(button("Hent datasæt som ZIP")).toBeDisabled();
+  await expect(button("Hent gemte billeder som ZIP")).toBeDisabled();
 
   for (const [label, iteration] of ["tom", "usb_stik"].flatMap((label) => [0, 1, 2].map((i) => [label, i] as const))) {
     const item = page.getByLabel("Varetype");
@@ -72,6 +74,20 @@ test("admin indsamler et simuleret kamera-datasæt og henter en ZIP uden session
     }
     await button("Gem").click();
     await expect(page.getByRole("link", { name: /Gemt foto/ })).toBeVisible();
+    if (label === "tom" && iteration === 0) {
+      await button("Tag træningsfoto").click();
+      const preview = await simulatePhoto();
+      const [raw] = await Promise.all([page.waitForEvent("download"), button("Hent gemte billeder som ZIP").click()]);
+      expect(raw.suggestedFilename()).toBe("udlaansskab-billeder.zip");
+      const rawPath = info.outputPath("billeder-uden-split.zip");
+      await raw.saveAs(rawPath);
+      const rawFiles = unzipSync(await readFile(rawPath));
+      const rawImages = Object.keys(rawFiles).filter((entry) => entry.endsWith(".jpg"));
+      expect(rawImages).toHaveLength(1);
+      expect(rawImages[0]).toMatch(/^billeder\/tom\//);
+      expect(rawImages[0]).not.toContain(preview);
+      await button("Slet").click();
+    }
     await button("Afslut session").click();
     await expect(button("Tag træningsfoto")).toHaveCount(0);
   }

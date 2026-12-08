@@ -57,18 +57,24 @@ export function splitSessions(sessions: Session[]) {
 
 export type ExportPhoto = { id: string; sessionId: string; label: string; capturedAt: Date | null; jpeg: Buffer | null };
 
-export function exportDataset(cabinetId: string, rows: ExportPhoto[]) {
+export type ExportMode = "split" | "raw";
+
+export function exportDataset(cabinetId: string, rows: ExportPhoto[], mode: ExportMode = "split") {
+  if (mode === "raw" && rows.length === 0) throw new DatasetNotReady("Gem mindst ét billede før eksport.");
   const sessions = new Map(rows.map((row) => [row.sessionId, { id: row.sessionId, label: row.label }]));
-  const splits = splitSessions([...sessions.values()]);
+  const splits = mode === "split" ? splitSessions([...sessions.values()]) : null;
   const entries: Record<string, Uint8Array> = {};
   const images = rows.sort((a, b) => a.id.localeCompare(b.id, "en")).map((row) => {
-    const split = splits.get(row.sessionId);
+    const split = splits?.get(row.sessionId);
     uuidSchema.parse(row.id);
-    if (!row.jpeg || !split) throw new Error("Billedet mangler");
-    const file = `dataset/${split}/${row.label}/${row.id}.jpg`;
+    uuidSchema.parse(row.sessionId);
+    labelSchema.parse(row.label);
+    if (!row.jpeg || (mode === "split" && !split)) throw new Error("Billedet mangler");
+    const file = mode === "raw" ? `billeder/${row.label}/${row.sessionId}/${row.id}.jpg`
+      : `dataset/${split}/${row.label}/${row.id}.jpg`;
     entries[file] = row.jpeg;
     return { file, label: row.label, sessionId: row.sessionId, capturedAt: row.capturedAt };
   });
-  entries["manifest.json"] = strToU8(JSON.stringify({ version: 1, cabinetId, images }, null, 2));
+  entries["manifest.json"] = strToU8(JSON.stringify({ version: 1, ...(mode === "raw" ? { mode } : {}), cabinetId, images }, null, 2));
   return zipSync(entries, { level: 0, mtime: new Date(2000, 0, 1) });
 }
