@@ -66,6 +66,11 @@ export function describeCabinetState(readings: LatestReadings, format: Format, n
       door: physical(knownDoor, doorState?.door_closed, online && Boolean(locker?.door_known), format, "Lukket", "Åben"),
       lock: measuredLock(lockReading, Boolean(online && lockReading && status && lockReading.observedAt >= status.observedAt
         && fresh(lockReading, now, esp32TimeoutMs)), format),
+      lockControl: !online || typeof locker?.lock_ready !== "boolean"
+        ? { label: "Ukendt", tone: "neutral" as const, detail: "Ingen aktuel melding om låsestyring" }
+        : locker.simulated === true
+          ? { label: "Tørtest", tone: "amber" as const, detail: "Fysisk lås deaktiveret" }
+          : { label: locker.lock_ready ? "Klar" : "Ikke klar", tone: locker.lock_ready ? "green" as const : "amber" as const, detail: "Fysisk position måles ikke" },
       esp32, pi,
     };
   }
@@ -79,6 +84,7 @@ export function describeCabinetState(readings: LatestReadings, format: Format, n
   return {
     door: physical(oldDoor, door.safeParse(oldDoor?.data).data?.lukket, online && Boolean(oldDoor && fresh(oldDoor, now, esp32TimeoutMs)), format, "Lukket", "Åben"),
     lock: measuredLock(lockReading, online && Boolean(lockReading && fresh(lockReading, now, esp32TimeoutMs)), format),
+    lockControl: { label: "Ukendt", tone: "neutral" as const, detail: "Ingen aktuel melding om låsestyring" },
     esp32, pi,
   };
 }
