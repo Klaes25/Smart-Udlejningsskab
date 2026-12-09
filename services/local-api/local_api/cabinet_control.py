@@ -275,6 +275,8 @@ class Gateway:
             if (epoch != self.epoch or latest.get("phase") != "awaiting_capture"
                     or not all(latest.get(k) == base[k] for k in scope) or plan.get("capture_id") != capture):
                 return
+            # The camera's heartbeat pauses while it takes and classifies a frame.
+            # A retry of a capture already sent to the camera gets a longer grace.
             age = time.monotonic() - self.camera_at
             max_age = CAPTURE_HEARTBEAT_GRACE if self.awaiting == base else CAMERA_READY_MAX_AGE
             if age > max_age or expected not in self.labels:
