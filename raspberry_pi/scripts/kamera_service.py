@@ -28,7 +28,7 @@ import time
 from udlaan_ml.anmodning import (
     UgyldigAnmodning, fejlsvar, fortolk_anmodning, fortolk_esp32, fortolk_laage_status,
 )
-from udlaan_ml.cabinet_capture import SCOPE, capture, capture_request
+from udlaan_ml.cabinet_capture import SCOPE, before_request, capture, capture_before, capture_request
 from udlaan_ml.classifier import BilledKlassifikator
 from udlaan_ml.training_capture import TrainingCapture
 from udlaan_ml.workflow import registrer_aflevering
@@ -218,7 +218,31 @@ class KameraTjeneste:
         })
         return svar
 
+    def _behandl_foerbillede(self, data):
+        def still_current():
+            latest = self._skabstilstand
+            if not latest or time.monotonic() - latest[1] > 4:
+                return False
+            state = latest[0]
+            return (state.get("boot_id") == data["boot_id"] and state.get("phase") == "idle"
+                    and state.get("pending_request_id") == data["capture_id"]
+                    and state.get("door_known") is True and state.get("door_closed") is True
+                    and state.get("light_on") is True and state.get("simulated") is False)
+
+        if not still_current():
+            return
+        try:
+            result = capture_before(self.args.billede_mappe / "skab-v3" / "before", self.kamera, data, still_current)
+        except Exception:
+            log.exception("Førbillede kunne ikke gemmes")
+            result = {**{key: data[key] for key in (*SCOPE, "stage")}, "ok": False}
+        self.client.publish(self.topic_skabsresultat, json.dumps(result), qos=0, retain=False)
+
     def _behandl_skab(self, payload):
+        before = before_request(payload, self.esp32_id)
+        if before:
+            self._behandl_foerbillede(before)
+            return
         data = capture_request(payload, self.esp32_id, self.model.labels)
         if not data:
             return

@@ -124,7 +124,7 @@ void LockerApp::processDoor() {
     char oldCapture[33];strlcpy(oldCapture,session_.captureId(),sizeof(oldCapture));
     session_.setDoor(door_.closed(),millis());
     // Lyset skifter før NVS/JSON. Det lokale forløb afhænger ikke af cloudens svartid.
-    light_.set(session_.lightWanted());
+    light_.set(session_.lightWanted() || access_.pending());
     if(!door_.closed()) {
         cancelAccess();
         if(session_.phase()!=Phase::Recovery) leds_.show(StatusLed::Signal::DoorOpen);
@@ -161,6 +161,8 @@ void LockerApp::startAccess(const String& uid) {
     if(!access_.begin(id,requestStartedMs_)) return;
     pendingUid_=uid; lastRequestSend_=millis()-Config::Timing::REQUEST_RETRY_MS;
     leds_.show(StatusLed::Signal::Pending); stateDirty_=true;
+    light_.set(true);
+    publishState();
     sendAccess();
 }
 void LockerApp::sendAccess() {
@@ -242,7 +244,7 @@ void LockerApp::captureDone(JsonDocument& doc) {
     stateDirty_=true;
     // Et korrekt billede er endnu ikke et godkendt udlån. Vent på kandidatresultatet.
     if(ok) {
-        light_.set(session_.lightWanted());
+        light_.set(session_.lightWanted() || access_.pending());
         Serial.println("[CAMERA] Aktuelt billede gemt. Lys slukket; afventer vurdering.");
     } else {
         auto e=event("capture_failed");strlcpy(e.captureId,id,sizeof(e.captureId));save(e);
@@ -261,7 +263,7 @@ void LockerApp::sessionResult(JsonDocument& doc) {
     // Dette er ESP32'ens holdbare accept af AKTUELT billede/lukket låge.
     // Pi må først afslutte udlånet/afleveringen, når denne event er gemt hos Pi.
     session_.finish();captureEventId_[0]='\0';stateDirty_=true;
-    light_.set(session_.lightWanted());
+    light_.set(session_.lightWanted() || access_.pending());
     leds_.show(StatusLed::Signal::SyncPending);
     Serial.println("[SESSION] Bekraeftelse gemt paa ESP32; afventer Pi's commit-kvittering.");
 }
@@ -368,7 +370,7 @@ void LockerApp::publishClimate() {
 
 void LockerApp::loop() {
     // Fysiske input og timeout prioriteres før nye netværksbeskeder.
-    processTimers(); processDoor();light_.set(session_.lightWanted());leds_.loop();
+    processTimers(); processDoor();light_.set(session_.lightWanted() || access_.pending());leds_.loop();
     if(lock_.takeFinished()) Serial.println("[LOCK] Puls slukket; laageposition kommer fra KY-025.");
     const uint32_t epoch=mqtt_.epoch();
     if(!mqtt_.connected() || epoch!=epochSeen_) {
@@ -382,7 +384,7 @@ void LockerApp::loop() {
         pendingUid_="";leds_.show(StatusLed::Signal::Denied,3000);stateDirty_=true;
         Serial.println("[ACCESS] Intet rettidigt svar. Scan igen senere.");
     }
-    processMessages();light_.set(session_.lightWanted());
+    processMessages();light_.set(session_.lightWanted() || access_.pending());
     if(!lock_.active()) {
         String uid;
         if(rfid_.poll(uid)) startAccess(uid);

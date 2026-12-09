@@ -1,6 +1,7 @@
 """Schema 3 gateway. MQTT is local, durable decisions and loan commits are in Azure."""
 import json
 import logging
+import os
 from queue import Empty, Full, Queue
 import re
 import ssl
@@ -17,6 +18,8 @@ ID = re.compile(r"[0-9a-f]{32}")
 LABEL = re.compile(r"[A-Za-z0-9_-]{1,64}")
 UID = re.compile(r"[0-9A-F]{2}(?::[0-9A-F]{2}){3}(?:(?::[0-9A-F]{2}){3}){0,2}")
 OUTCOMES = {"accepted", "wrong_item", "uncertain", "error"}
+CAMERA_READY_MAX_AGE = 6
+CAPTURE_HEARTBEAT_GRACE = 12
 
 
 def valid(pattern, value) -> bool:
@@ -55,6 +58,8 @@ class Gateway:
         self.labels = []
         self.camera_at = 0.0
         self.awaiting = None
+        self.before_enabled = os.getenv('CABINET_BEFORE_CAPTURE') == '1'
+        self.before = None
 
     def _http(self, body):
         path = urljoin(self.ind.central_api_url, "./skabsstyring")
@@ -83,6 +88,7 @@ class Gateway:
             self.state = {}
             self.labels = []
             self.awaiting = None
+            self.before = None
 
     def observe(self, topic, data):
         with self.lock:
@@ -91,6 +97,7 @@ class Gateway:
                 if self.boot != boot or boot is None:
                     self.state = {}
                     self.awaiting = None
+                    self.before = None
                 self.boot = boot
             elif data["boot_id"] == self.boot and all(key in data for key in ("phase", "journal_count", "uptime_ms")):
                 self.state = data
@@ -182,7 +189,10 @@ class Gateway:
         elif topic == ESP_TOPICS[1]:
             self._capture(epoch, arrived, state, data)
         elif topic == CAMERA_TOPICS[1]:
-            self._result(epoch, state, data)
+            if data.get("stage") == "before":
+                self._before_result(epoch, data)
+            else:
+                self._result(epoch, state, data)
 
     def _access(self, epoch, arrived, state, data):
         request_id = data.get("request_id")
@@ -193,7 +203,7 @@ class Gateway:
             return
         base = {k: data[k] for k in ("schema", "locker_id", "boot_id", "request_id")}
         with self.lock:
-            labels = self.labels if time.monotonic() - self.camera_at <= 6 else []
+            labels = self.labels if time.monotonic() - self.camera_at <= CAMERA_READY_MAX_AGE else []
         if not labels:
             with self.lock:
                 if epoch == self.epoch:
@@ -210,10 +220,44 @@ class Gateway:
                     and reply.get("gateway_ready") is True and reply.get("session_saved") is True
                     and reply.get("simulated") is False and reply.get("action") in ("loan", "return")
                     and latest.get("phase") == "idle" and latest.get("journal_count") == 0
-                    and latest.get("door_closed") is True and time.monotonic() - self.camera_at <= 6):
-                self._send("access/decision", {**reply, "camera_ready": True})
+                    and latest.get("door_closed") is True
+                    and time.monotonic() - self.camera_at <= CAMERA_READY_MAX_AGE):
+                if not self.before_enabled:
+                    self._send("access/decision", {**reply, "camera_ready": True})
+                    return
+                before = {k: reply[k] for k in ("schema", "locker_id", "boot_id", "session_id")}
+                before.update(capture_id=request_id, stage="before")
+                if not self.before or self.before[0] != before:
+                    self.before = (before, reply, time.monotonic(), False)
+                elif self.before[3]:
+                    self._send("access/decision", {**reply, "camera_ready": True})
+                    return
+                if time.monotonic() - self.before[2] < 6:
+                    self.publish(f"{self.ind.base_topic}/kamera/skab/anmodning",
+                                 json.dumps(before), qos=0, retain=False)
             elif reply.get("granted") is False:
                 self._send("access/decision", {**base, "granted": False})
+
+    def _before_result(self, epoch, data):
+        with self.lock:
+            if epoch != self.epoch or not self.before:
+                return
+            scope, decision, started, completed = self.before
+            latest = self._fresh_state()
+            if (completed or time.monotonic() - started >= 6
+                    or any(data.get(k) != v for k, v in scope.items())
+                    or latest.get("boot_id") != scope["boot_id"]
+                    or latest.get("pending_request_id") != scope["capture_id"]
+                    or latest.get("phase") != "idle" or latest.get("door_known") is not True
+                    or latest.get("door_closed") is not True or latest.get("light_on") is not True
+                    or latest.get("simulated") is not False or latest.get("journal_count") != 0
+                    or time.monotonic() - self.camera_at > CAMERA_READY_MAX_AGE):
+                return
+            if data.get("ok") is not True or data.get("frame_saved") is not True:
+                log.warning("Førbillede mislykkedes; afventer nyt billedforsøg")
+                return
+            self.before = (scope, decision, started, True)
+            self._send("access/decision", {**decision, "camera_ready": True})
 
     def _capture(self, epoch, arrived, state, data):
         capture = data.get("capture_id")
@@ -231,7 +275,11 @@ class Gateway:
             if (epoch != self.epoch or latest.get("phase") != "awaiting_capture"
                     or not all(latest.get(k) == base[k] for k in scope) or plan.get("capture_id") != capture):
                 return
-            if time.monotonic() - self.camera_at > 6 or expected not in self.labels:
+            age = time.monotonic() - self.camera_at
+            max_age = CAPTURE_HEARTBEAT_GRACE if self.awaiting == base else CAMERA_READY_MAX_AGE
+            if age > max_age or expected not in self.labels:
+                log.warning("Skabsbillede afvist: kamera-status %.1f sek. (maks. %s), klasse tilgængelig: %s",
+                            age, max_age, expected in self.labels)
                 self._send("capture/done", {**base, "ok": False})
                 return
             self.awaiting = base
