@@ -206,3 +206,29 @@ midlertidig broker med TLS og den aktuelle ACL. Den bruger simulerede
 ESP32- og kamerabeskeder over rigtig MQTT. Kaldet fra Pi til webserveren
 kører over loopback HTTP. Brug SSH eller en godkendt driftskanal til den
 separate fysiske acceptprøve.
+
+
+### Forsøg med før- og efterbillede
+
+Opdatér først begge Pi-tjenester og ESP32-firmwaren til samme revision. Sæt
+`CABINET_BEFORE_CAPTURE=1` i Pi-gatewayens servicekonfiguration og genstart
+gatewayen. Indstillingen er slået fra som standard. Uden den ændres
+adgangsflowet ikke, og der tages kun det normale efterbillede.
+
+Efter serverens RFID-godkendelse tages førbilledet med lukket låge og
+tændt lys, **før** ESP32'en får åbnesignalet. Førbilledet er ikke en AI-afgørelse;
+efterbilledet verificerer stadig indholdet efter lukning. Hvis førbilledet
+ikke kan gemmes i tide, frigives låsen ikke. Kameraets normalprioritet over
+træning, gyldige sessions-id'er og krav om lukket låge bevares.
+
+Førbilleder gemmes privat på Pi'en i `billeder/skab-v3/before/`, navngivet med
+sessions-id (højst de seneste 20, maksimalt 2 MiB pr. foto). Efterbilleder ligger
+fortsat i `billeder/skab-v3/`; efterbilledets lokale JSON indeholder sessions-id.
+Ingen af delene er træningsfotos eller skal med i Git.
+
+Den første billedanmodning og adgangsgodkendelsen kræver fortsat
+kamera-status højst 6 sekunder gammel. En gentagelse for et allerede startet
+efterbillede får op til 12 sekunder; ESP32'ens samlede billedvindue er
+25 sekunder med den nye firmware. Det sænker ikke modeltærsklen og tillader
+ikke et udlån uden et valideret efterbillede. Ingen Azure-deploy eller
+databasemigration er nødvendig.

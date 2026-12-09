@@ -95,8 +95,8 @@ På Pi-brokeren bruger kamerabroen `udlaansskab/<skab>/kamera/skab/klar`,
 `/anmodning` og `/resultat`. Klar-signalet er et frisk heartbeat fra en
 initialiseret kameratjeneste med dens faktiske modelklasser. Kameratjenesten
 sender det ikke, mens den tager og klassificerer et billede. Derfor kræves et
-frisk klar-signal kun, før en optagelse sendes første gang. ESP32's gentagelser
-af samme `capture_id` afvises ikke, mens kameraet arbejder. Anmodningen
+klar-signal på højst 6 sekunder, før en optagelse sendes første gang. ESP32's
+gentagelser af samme `capture_id` tillader op til 12 sekunder. Anmodningen
 indeholder de samme skab-, boot-, sessions- og billed-ID'er samt `expected`.
 Ved udlån forventes klassen `tom`. Ved aflevering forventes den konfigurerede
 udstyrsklasse. Kameraet skriver billede og resultat holdbart før det sender
