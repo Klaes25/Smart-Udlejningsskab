@@ -231,7 +231,11 @@ class Gateway:
             if (epoch != self.epoch or latest.get("phase") != "awaiting_capture"
                     or not all(latest.get(k) == base[k] for k in scope) or plan.get("capture_id") != capture):
                 return
-            if time.monotonic() - self.camera_at > 6 or expected not in self.labels:
+            # The camera's heartbeat pauses while it takes and classifies a frame.
+            # Require a fresh heartbeat before the first request only; the ESP32's
+            # own capture timeout still ends a capture the camera never answers.
+            already_sent = self.awaiting == base
+            if not already_sent and (time.monotonic() - self.camera_at > 6 or expected not in self.labels):
                 self._send("capture/done", {**base, "ok": False})
                 return
             self.awaiting = base
